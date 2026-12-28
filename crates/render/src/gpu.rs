@@ -1,7 +1,25 @@
 use crate::RenderError;
+use crate::target::Tools;
 use std::pin::pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::task::{Context, Poll, Waker};
+
+/// What went wrong on the card so far. Each renderer remembers how much of it is old news, so one failure stops the
+/// work it could have spoiled and nothing after it.
+#[derive(Debug, Default)]
+pub(crate) struct Trouble(Mutex<(u64, &'static str)>);
+
+impl Trouble {
+    /// How often something went wrong, and what it was last.
+    pub fn latest(&self) -> (u64, &'static str) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, what: &'static str) {
+        let mut latest = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *latest = (latest.0 + 1, what);
+    }
+}
 
 /// A graphics device without a window, for exports, agents and tests. The app passes in its own instead.
 #[derive(Debug, Clone)]
@@ -9,20 +27,19 @@ pub struct Gpu {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub name: String,
-    /// The first thing that went wrong on the card.
-    pub(crate) trouble: Arc<OnceLock<String>>,
+    pub(crate) trouble: Arc<Trouble>,
+    pub(crate) tools: Arc<OnceLock<Arc<Tools>>>,
 }
 
 impl Gpu {
     /// Without a handler wgpu panics when the card refuses something, which would end the program.
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, name: String) -> Self {
-        let trouble = Arc::new(OnceLock::new());
+        let trouble = Arc::new(Trouble::default());
         let seen = trouble.clone();
         device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-            // Only the first is kept. The rest usually follow from it.
-            let _ = seen.set(match error {
-                wgpu::Error::OutOfMemory { .. } => "out of memory".to_string(),
-                _ => "it refused the picture".to_string(),
+            seen.add(match error {
+                wgpu::Error::OutOfMemory { .. } => "out of memory",
+                _ => "it refused the picture",
             });
         }));
         Self {
@@ -30,6 +47,7 @@ impl Gpu {
             queue,
             name,
             trouble,
+            tools: Arc::default(),
         }
     }
 

@@ -15,13 +15,14 @@ const REVERSE_FEWEST: usize = 8;
 const QUEUED: usize = 4;
 
 /// A frame and when it shows in the edited video.
-pub(crate) struct Shot {
+pub struct Shot {
     pub at: Micros,
     pub until: Micros,
     pub frame: VideoFrame,
 }
 
-pub(crate) struct EditedFrames {
+/// The edited video's frames in playing order, from any moment on.
+pub struct EditedFrames {
     reader: VideoReader,
     /// Kept stretches in playing order, each with how much is kept before it in the source.
     pieces: VecDeque<(Span, Micros)>,
@@ -37,7 +38,8 @@ pub(crate) struct EditedFrames {
 }
 
 impl EditedFrames {
-    pub fn new(info: &Info, timeline: &Timeline, decode: Decode) -> Result<Self, MediaError> {
+    /// Starts at `from`, a moment of the edited video.
+    pub fn new(reader: VideoReader, timeline: &Timeline, from: Micros) -> Self {
         let mut total = 0;
         let mut pieces = VecDeque::new();
         for span in &timeline.segments {
@@ -48,8 +50,26 @@ impl EditedFrames {
             }
             total += span.len();
         }
-        Ok(Self {
-            reader: VideoReader::open(info, decode)?,
+        let from = ((from as f64 * timeline.factor) as Micros).clamp(0, total);
+        while let Some((span, before)) = pieces.front_mut() {
+            // What is left of the piece once everything before `from` is gone.
+            let gone = if timeline.reversed {
+                *before + span.len() - (total - from)
+            } else {
+                from - *before
+            };
+            if gone < span.len() {
+                match timeline.reversed {
+                    _ if gone <= 0 => {}
+                    true => span.to -= gone,
+                    false => (span.from, *before) = (span.from + gone, from),
+                }
+                break;
+            }
+            pieces.pop_front();
+        }
+        Self {
+            reader,
             pieces,
             factor: timeline.factor,
             reversed: timeline.reversed,
@@ -58,10 +78,16 @@ impl EditedFrames {
             started: false,
             window: VecDeque::new(),
             end: None,
-        })
+        }
     }
 
-    pub fn next(&mut self) -> Result<Option<Shot>, MediaError> {
+    /// Gives the decoder back, warmed up for the next job.
+    pub fn into_reader(self) -> VideoReader {
+        self.reader
+    }
+
+    /// The next frame that is still on screen after `now`. Skipping late ones saves copying them.
+    pub fn next(&mut self, now: Micros) -> Result<Option<Shot>, MediaError> {
         while let Some(&(span, before)) = self.pieces.front() {
             let found = if self.reversed {
                 self.backwards(span)?
@@ -77,11 +103,12 @@ impl EditedFrames {
                     (a, b)
                 };
                 let view = |t: Micros| (t as f64 / self.factor).round() as Micros;
-                return Ok(Some(Shot {
-                    at: view(a),
-                    until: view(b),
-                    frame,
-                }));
+                let (at, until) = (view(a), view(b));
+                if until <= now {
+                    continue;
+                }
+                let frame = self.reader.download(frame)?;
+                return Ok(Some(Shot { at, until, frame }));
             }
             self.pieces.pop_front();
             (self.started, self.shown, self.end) = (false, None, None);
@@ -118,7 +145,7 @@ impl EditedFrames {
                 frame.time.max(span.from)
             };
             if to - from >= BLINK {
-                return Ok(Some((Span { from, to }, self.reader.download(frame)?)));
+                return Ok(Some((Span { from, to }, frame)));
             }
         }
         Ok(None)
@@ -251,13 +278,14 @@ impl Pass<'_> {
         &self,
         send: &impl Fn(Result<Shot, MediaError>) -> bool,
     ) -> Result<(), MediaError> {
-        let mut frames = EditedFrames::new(self.info, self.timeline, self.decode)?;
+        let reader = VideoReader::open(self.info, self.decode)?;
+        let mut frames = EditedFrames::new(reader, self.timeline, 0);
         let mut pace = Pace {
             fps: self.fps,
             next: 0,
             duration: self.timeline.duration(),
         };
-        while let Some(shot) = frames.next()? {
+        while let Some(shot) = frames.next(Micros::MIN)? {
             if let Some(shot) = pace.keep(shot)
                 && !send(Ok(shot))
             {

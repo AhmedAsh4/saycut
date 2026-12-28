@@ -74,7 +74,7 @@ impl Brain {
             return Err(BrainError::MissingModel);
         }
         send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
-        load_processor_code();
+        load_processor_code()?;
         let backend = LlamaBackend::init().map_err(failed)?;
         let model = LlamaModel::load_from_file(&backend, path, &LlamaModelParams::default())
             .map_err(failed)?;
@@ -106,7 +106,7 @@ pub fn default_threads() -> usize {
 }
 
 /// Finds the build of the maths code that suits this processor.
-fn load_processor_code() {
+fn load_processor_code() -> Result<(), BrainError> {
     let beside = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
@@ -114,8 +114,11 @@ fn load_processor_code() {
         beside.filter(|dir| dir.join("ggml-cpu-x64.dll").is_file() && dir.to_str().is_some());
     match shipped {
         Some(dir) => load_backends_from_path(&dir),
-        None => load_backends(),
+        // Looks in the folder this was built in, which on another computer could be anybody's.
+        None if cfg!(debug_assertions) => load_backends(),
+        None => return Err(failed("ggml-cpu-x64.dll is missing. Install Saycut again.")),
     }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]

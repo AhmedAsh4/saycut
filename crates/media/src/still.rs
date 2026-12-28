@@ -70,16 +70,8 @@ fn draw_all(
 
 fn smaller(frame: Frame) -> Frame {
     let (width, height) = frame.canvas;
-    let scale = (f64::from(WIDEST) / f64::from(width))
-        .min(f64::from(TALLEST) / f64::from(height))
-        .min(1.0);
-    // Even, like every other size here.
-    let shrink = |side: u32| ((f64::from(side) * scale / 2.0) as u32 * 2).max(2);
-    Frame {
-        canvas: (shrink(width), shrink(height)),
-        picture: (shrink(frame.picture.0), shrink(frame.picture.1)),
-        ..frame
-    }
+    let scale = (f64::from(WIDEST) / f64::from(width)).min(f64::from(TALLEST) / f64::from(height));
+    frame.scaled(scale.min(1.0))
 }
 
 fn jpeg(picture: &frame::Video) -> Result<Vec<u8>, MediaError> {

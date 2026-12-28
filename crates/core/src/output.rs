@@ -208,6 +208,19 @@ fn short_side_for(kbps: f64) -> Option<u32> {
 }
 
 impl Frame {
+    /// The same picture drawn at another size, for previews and stills.
+    pub fn scaled(self, by: f64) -> Self {
+        let scale = |(w, h): (u32, u32)| {
+            let side = |side: u32| ((f64::from(side) * by / 2.0) as u32 * 2).max(2);
+            (side(w), side(h))
+        };
+        Self {
+            picture: scale(self.picture),
+            canvas: scale(self.canvas),
+            ..self
+        }
+    }
+
     fn plan(
         source: Source,
         orientation: Orientation,

@@ -1,0 +1,27 @@
+[package]
+name = "saycut-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "saycut-app"
+path = "src/main.rs"
+
+[dependencies]
+cpal = { version = "0.18", default-features = false }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "wgpu_no_default_features"] }
+resvg = { version = "0.51", default-features = false }
+rfd = { version = "0.18", default-features = false }
+saycut-brain = { path = "../brain" }
+saycut-core.workspace = true
+saycut-media = { path = "../media" }
+saycut-render = { path = "../render" }
+unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[lints]
+workspace = true

@@ -272,7 +272,7 @@ struct Piece {
 }
 
 /// The edited sound, a block at a time.
-pub(crate) struct EditedAudio {
+pub struct EditedAudio {
     reader: AudioReader,
     pieces: Vec<Piece>,
     reversed: bool,
@@ -285,7 +285,26 @@ pub(crate) struct EditedAudio {
 }
 
 impl EditedAudio {
-    pub fn open(
+    /// For playing: starts at `from`, a moment of the edited video, at the rate the speakers want.
+    /// `None` when there is nothing to hear.
+    pub fn play(
+        info: &Info,
+        timeline: &Timeline,
+        output: Output,
+        from: Micros,
+        rate: u32,
+    ) -> Result<Option<Self>, MediaError> {
+        let Some(audio) = info.audio.as_ref().filter(|_| output.audio) else {
+            return Ok(None);
+        };
+        let mut sound = Self::at_rate(info, audio, timeline, output, rate)?;
+        let samples = |time: f64| (time * f64::from(rate) / 1_000_000.0) as i64;
+        sound.made = samples(from as f64).clamp(0, sound.total);
+        sound.taken = samples(from as f64 * timeline.factor).clamp(0, sound.kept);
+        Ok(Some(sound))
+    }
+
+    pub(crate) fn open(
         info: &Info,
         audio: &AudioInfo,
         timeline: &Timeline,
@@ -297,6 +316,16 @@ impl EditedAudio {
         } else {
             48000
         };
+        Self::at_rate(info, audio, timeline, output, rate)
+    }
+
+    fn at_rate(
+        info: &Info,
+        audio: &AudioInfo,
+        timeline: &Timeline,
+        output: Output,
+        rate: u32,
+    ) -> Result<Self, MediaError> {
         let channels = audio.channels.min(2) as usize;
         let samples = |time: Micros| time.rescale(MICROS, Rational(1, rate as i32));
         let mut pieces = Vec::new();
@@ -334,6 +363,7 @@ impl EditedAudio {
     }
 
     /// The next stretch, or `None` at the end. The lengths add up to exactly the video's.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<Vec<f32>>, MediaError> {
         let channels = self.channels();
         let left = (self.total - self.made) as usize * channels;

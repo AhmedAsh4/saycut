@@ -5,9 +5,11 @@ use saycut_core::{Action, Edits, Effect, Micros, PastEnd, TrimMode};
 use saycut_media::{Decode, Info, Route, VideoReader, export, look, probe};
 use saycut_render::{Gpu, Renderer, TargetKind};
 use std::error::Error;
+use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const SEEKS: i64 = 40;
 
@@ -21,6 +23,7 @@ fn ms(since: Instant) -> f64 {
 
 pub fn run(path: &str) -> Outcome {
     let path = Path::new(path);
+    app(path)?;
     let started = Instant::now();
     let info = probe(path)?;
     let keyframes = info.keyframes()?;
@@ -141,4 +144,81 @@ fn save(info: &Info, gpu: &Gpu, decode: Decode, action: Action) -> Result<String
             done.encoder.unwrap_or("none")
         ),
     })
+}
+
+/// The window itself: it drives itself through the same steps a person would and prints one line for each.
+fn app(video: &Path) -> Result<(), Box<dyn Error>> {
+    let program = std::env::current_exe()?.with_file_name("saycut-app.exe");
+    if !program.is_file() {
+        println!("The app isn't next to this program, so it isn't measured.");
+        return Ok(());
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    let mut window = Command::new(program)
+        .arg(video)
+        .env("SAYCUT_BENCH", now.as_micros().to_string())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let output = window.stdout.take().ok_or("no output")?;
+    let mut resting = None;
+    for line in BufReader::new(output).lines() {
+        let line = line?;
+        let parts: Vec<&str> = line.split('\t').collect();
+        match parts[..] {
+            ["launch", ms] => row("launch to window", format!("{ms} ms"), "under 300 ms"),
+            ["open", ms] => row("open to first frame", format!("{ms} ms"), "under 150 ms"),
+            ["edit", middle, worst] => row(
+                "Enter to edit visible",
+                format!("{middle} ms, worst {worst} ms"),
+                "under 200 ms",
+            ),
+            ["seek", middle, worst] => row(
+                "seek to frame",
+                format!("{middle} ms, worst {worst} ms"),
+                "under 50 ms",
+            ),
+            ["trouble", why] => println!("Playing stopped: {why}"),
+            ["play", dropped, there, seconds] => row(
+                "dropped frames",
+                format!("{dropped} of {there} in {seconds} s"),
+                "none in 60 s of 4K60",
+            ),
+            ["idle"] => resting = usage(window.id()).map(|used| (used, Instant::now())),
+            ["done"] => {
+                if let (Some((before, since)), Some(after)) = (resting, usage(window.id())) {
+                    let share = (after[0] - before[0]) / since.elapsed().as_secs_f64() * 100.0;
+                    row(
+                        "idle processor",
+                        format!("{share:.2}% of a core"),
+                        "under 0.5%",
+                    );
+                    row(
+                        "memory, own and loaded",
+                        format!("{:.0} and {:.0} MB", after[1], after[2]),
+                        "under 350 MB",
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    window.wait()?;
+    Ok(())
+}
+
+/// Processor seconds so far, then megabytes of memory: this program's alone, and all it has loaded, which includes
+/// the model's file and libraries.
+fn usage(id: u32) -> Option<[f64; 3]> {
+    let ask = format!(
+        "$p = Get-Process -Id {id}; [string]::Format([cultureinfo]::InvariantCulture, '{{0}} {{1}} {{2}}', $p.CPU, ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB))"
+    );
+    let windows = std::env::var_os("WINDIR")?;
+    let shell = Path::new(&windows).join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let shell = Command::new(shell)
+        .args(["-NoProfile", "-Command", &ask])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(shell.stdout).ok()?;
+    let numbers: Result<Vec<f64>, _> = text.split_whitespace().map(str::parse).collect();
+    numbers.ok()?.try_into().ok()
 }

@@ -1,3 +1,5 @@
 # The LGPL FFmpeg build lives in vendor/ffmpeg. See README for where it comes from.
+# Its .lib files are remade from its .def files with `lib /def:avcodec-63.def /name:avcodec-63.dll /machine:x64
+# /out:avcodec.lib`, and so on for each. The ones it comes with work, but then FFmpeg loads when the program starts.
 [env]
 FFMPEG_DIR = { value = "vendor/ffmpeg", relative = true }

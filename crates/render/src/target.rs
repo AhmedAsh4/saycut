@@ -1,7 +1,9 @@
 //! Drawing, and getting the result back for the encoder. Buffers are made once and reused.
 
+use crate::gpu::Trouble;
 use crate::look::{Look, Planes, Source, uniforms};
 use crate::{Gpu, RenderError};
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, OnceLock};
@@ -26,13 +28,11 @@ struct Uploaded {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    trouble: Arc<OnceLock<String>>,
-    layout: wgpu::BindGroupLayout,
-    sampler: wgpu::Sampler,
+    trouble: Arc<Trouble>,
+    /// Trouble up to here has been reported, or was before this renderer.
+    known: Cell<u64>,
+    tools: Arc<Tools>,
     look: wgpu::Buffer,
-    rgb: wgpu::RenderPipeline,
-    y: wgpu::RenderPipeline,
-    uv: wgpu::RenderPipeline,
     uploaded: Option<Uploaded>,
 }
 
@@ -58,9 +58,28 @@ pub struct Target {
     waiting: VecDeque<Waiting>,
 }
 
-impl Renderer {
-    pub fn new(gpu: &Gpu) -> Self {
-        let device = &gpu.device;
+/// What every renderer on one graphics card shares. Building a pipeline takes far longer than using it, so each
+/// is made once, when it is first needed.
+#[derive(Debug)]
+pub(crate) struct Tools {
+    shader: wgpu::ShaderModule,
+    layout: wgpu::BindGroupLayout,
+    pipelines: wgpu::PipelineLayout,
+    sampler: wgpu::Sampler,
+    rgb: OnceLock<wgpu::RenderPipeline>,
+    y: OnceLock<wgpu::RenderPipeline>,
+    uv: OnceLock<wgpu::RenderPipeline>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Pass {
+    Rgb,
+    Y,
+    Uv,
+}
+
+impl Tools {
+    fn new(device: &wgpu::Device) -> Self {
         let shader = device.create_shader_module(wgpu::include_wgsl!("picture.wgsl"));
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -103,12 +122,33 @@ impl Renderer {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = |entry: &str, format: wgpu::TextureFormat| {
+        Self {
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            shader,
+            layout,
+            pipelines,
+            rgb: OnceLock::new(),
+            y: OnceLock::new(),
+            uv: OnceLock::new(),
+        }
+    }
+
+    fn pipeline(&self, device: &wgpu::Device, pass: Pass) -> &wgpu::RenderPipeline {
+        let (slot, entry, format) = match pass {
+            Pass::Rgb => (&self.rgb, "to_rgb", wgpu::TextureFormat::Rgba8Unorm),
+            Pass::Y => (&self.y, "to_y", wgpu::TextureFormat::R8Unorm),
+            Pass::Uv => (&self.uv, "to_uv", wgpu::TextureFormat::Rg8Unorm),
+        };
+        slot.get_or_init(|| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry),
-                layout: Some(&pipelines),
+                layout: Some(&self.pipelines),
                 vertex: wgpu::VertexState {
-                    module: &shader,
+                    module: &self.shader,
                     entry_point: Some("cover"),
                     compilation_options: Default::default(),
                     buffers: &[],
@@ -117,7 +157,7 @@ impl Renderer {
                 depth_stencil: None,
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: &shader,
+                    module: &self.shader,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(format.into())],
@@ -125,28 +165,35 @@ impl Renderer {
                 multiview_mask: None,
                 cache: None,
             })
-        };
+        })
+    }
+}
+
+impl Renderer {
+    pub fn new(gpu: &Gpu) -> Self {
+        let device = &gpu.device;
         Self {
-            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                ..Default::default()
-            }),
+            tools: gpu
+                .tools
+                .get_or_init(|| Arc::new(Tools::new(device)))
+                .clone(),
             look: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("look"),
                 size: size_of::<[f32; 36]>() as u64,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            rgb: pipeline("to_rgb", wgpu::TextureFormat::Rgba8Unorm),
-            y: pipeline("to_y", wgpu::TextureFormat::R8Unorm),
-            uv: pipeline("to_uv", wgpu::TextureFormat::Rg8Unorm),
-            layout,
             uploaded: None,
             device: device.clone(),
             queue: gpu.queue.clone(),
+            known: Cell::new(gpu.trouble.latest().0),
             trouble: gpu.trouble.clone(),
         }
+    }
+
+    /// Builds what a preview needs ahead of time, so the first picture doesn't wait for it.
+    pub fn warm_up(&self) {
+        self.tools.pipeline(&self.device, Pass::Rgb);
     }
 
     /// Copies a decoded frame to the graphics card. It stays there until the next one.
@@ -201,10 +248,10 @@ impl Renderer {
         let view = |i: usize| wgpu::BindingResource::TextureView(&views[i.min(views.len() - 1)]);
         let bindings = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("picture"),
-            layout: &self.layout,
+            layout: &self.tools.layout,
             entries: &[
                 entry(0, self.look.as_entire_binding()),
-                entry(1, wgpu::BindingResource::Sampler(&self.sampler)),
+                entry(1, wgpu::BindingResource::Sampler(&self.tools.sampler)),
                 entry(2, view(0)),
                 entry(3, view(1)),
                 entry(4, view(2)),
@@ -277,8 +324,36 @@ impl Renderer {
         }
     }
 
-    /// Draws the uploaded frame. Call `Target::read` once `is_full`, and until it is empty at the end.
-    pub fn draw(&self, look: &Look, target: &mut Target) -> Result<(), RenderError> {
+    /// A picture for the preview, which never leaves the graphics card.
+    pub fn canvas(&self, size: (u32, u32)) -> wgpu::Texture {
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+        self.texture(size.0, size.1, wgpu::TextureFormat::Rgba8Unorm, usage)
+    }
+
+    /// Draws the uploaded frame on a `canvas`, with the same pass an export uses.
+    pub fn show(&self, look: &Look, canvas: &wgpu::TextureView) -> Result<(), RenderError> {
+        let mut commands = self.device.create_command_encoder(&Default::default());
+        self.paint(look, &mut commands, [(canvas, Pass::Rgb)])?;
+        self.queue.submit([commands.finish()]);
+        self.check()
+    }
+
+    /// Fails once for whatever went wrong on the card since the last time.
+    fn check(&self) -> Result<(), RenderError> {
+        let (count, why) = self.trouble.latest();
+        if self.known.replace(count) == count {
+            Ok(())
+        } else {
+            Err(RenderError::Lost(why.into()))
+        }
+    }
+
+    fn paint<'a>(
+        &self,
+        look: &Look,
+        commands: &mut wgpu::CommandEncoder,
+        onto: impl IntoIterator<Item = (&'a wgpu::TextureView, Pass)>,
+    ) -> Result<(), RenderError> {
         let uploaded = self
             .uploaded
             .as_ref()
@@ -286,23 +361,10 @@ impl Renderer {
         let numbers = uniforms(&uploaded.source, look).map(f32::to_ne_bytes);
         self.queue
             .write_buffer(&self.look, 0, numbers.as_flattened());
-        let buffer = target.free.pop().unwrap_or_else(|| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("pixels"),
-                size: target.bytes,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            })
-        });
-        let mut commands = self.device.create_command_encoder(&Default::default());
-        let pipelines: &[&wgpu::RenderPipeline] = match target.kind {
-            TargetKind::Rgba => &[&self.rgb],
-            TargetKind::Nv12 => &[&self.y, &self.uv],
-        };
-        for (part, pipeline) in target.parts.iter().zip(pipelines) {
+        for (view, kind) in onto {
             let mut pass = commands.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &part.view,
+                    view,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -312,10 +374,30 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(pipeline);
+            pass.set_pipeline(self.tools.pipeline(&self.device, kind));
             pass.set_bind_group(0, &uploaded.bindings, &[]);
             pass.draw(0..3, 0..1);
         }
+        Ok(())
+    }
+
+    /// Draws the uploaded frame. Call `Target::read` once `is_full`, and until it is empty at the end.
+    pub fn draw(&self, look: &Look, target: &mut Target) -> Result<(), RenderError> {
+        let mut commands = self.device.create_command_encoder(&Default::default());
+        let passes: &[Pass] = match target.kind {
+            TargetKind::Rgba => &[Pass::Rgb],
+            TargetKind::Nv12 => &[Pass::Y, Pass::Uv],
+        };
+        let views = target.parts.iter().map(|part| &part.view);
+        self.paint(look, &mut commands, views.zip(passes.iter().copied()))?;
+        let buffer = target.free.pop().unwrap_or_else(|| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("pixels"),
+                size: target.bytes,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
         for part in &target.parts {
             commands.copy_texture_to_buffer(
                 part.texture.as_image_copy(),
@@ -365,9 +447,7 @@ impl Renderer {
                 timeout: None,
             })
             .map_err(|e| lost(&e))?;
-        if let Some(why) = self.trouble.get() {
-            return Err(lost(why));
-        }
+        self.check()?;
         mapped.recv().map_err(|e| lost(&e))?.map_err(|e| lost(&e))?;
         let taken = {
             let pixels = buffer.get_mapped_range(..).map_err(|e| lost(&e))?;
