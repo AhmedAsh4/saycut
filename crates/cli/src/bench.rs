@@ -5,7 +5,7 @@ use saycut_core::{Action, Edits, Effect, Micros, PastEnd, TrimMode};
 use saycut_media::{Decode, Info, Route, VideoReader, export, look, probe};
 use saycut_render::{Gpu, Renderer, TargetKind};
 use std::error::Error;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
@@ -148,7 +148,8 @@ fn save(info: &Info, gpu: &Gpu, decode: Decode, action: Action) -> Result<String
 
 /// The window itself: it drives itself through the same steps a person would and prints one line for each.
 fn app(video: &Path) -> Result<(), Box<dyn Error>> {
-    let program = std::env::current_exe()?.with_file_name("saycut-app.exe");
+    let program = std::env::current_exe()?
+        .with_file_name(format!("saycut-app{}", std::env::consts::EXE_SUFFIX));
     if !program.is_file() {
         println!("The app isn't next to this program, so it isn't measured.");
         return Ok(());
@@ -157,9 +158,11 @@ fn app(video: &Path) -> Result<(), Box<dyn Error>> {
     let mut window = Command::new(program)
         .arg(video)
         .env("SAYCUT_BENCH", now.as_micros().to_string())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
     let output = window.stdout.take().ok_or("no output")?;
+    let mut answer = window.stdin.take().ok_or("no input")?;
     let mut resting = None;
     for line in BufReader::new(output).lines() {
         let line = line?;
@@ -177,37 +180,48 @@ fn app(video: &Path) -> Result<(), Box<dyn Error>> {
                 format!("{middle} ms, worst {worst} ms"),
                 "under 50 ms",
             ),
-            ["trouble", why] => println!("Playing stopped: {why}"),
+            ["trouble", why] => println!("Went wrong: {why}"),
             ["play", dropped, there, seconds] => row(
                 "dropped frames",
                 format!("{dropped} of {there} in {seconds} s"),
                 "none in 60 s of 4K60",
             ),
-            ["idle"] => resting = usage(window.id()).map(|used| (used, Instant::now())),
-            ["done"] => {
-                if let (Some((before, since)), Some(after)) = (resting, usage(window.id())) {
-                    let share = (after[0] - before[0]) / since.elapsed().as_secs_f64() * 100.0;
+            ["ignored", what] => println!("Ignored {what}."),
+            ["memory", when] => {
+                if let Some([_, own, loaded]) = usage(window.id()) {
                     row(
-                        "idle processor",
-                        format!("{share:.2}% of a core"),
-                        "under 0.5%",
-                    );
-                    row(
-                        "memory, own and loaded",
-                        format!("{:.0} and {:.0} MB", after[1], after[2]),
+                        &format!("memory, {when}"),
+                        format!("{own:.0} own, {loaded:.0} MB loaded"),
                         "under 350 MB",
                     );
                 }
+                writeln!(answer)?;
+            }
+            ["rest"] => resting = usage(window.id()).map(|used| (used, Instant::now())),
+            ["rested", how, frames] => {
+                if let (Some((before, since)), Some(after)) = (resting, usage(window.id())) {
+                    let share = (after[0] - before[0]) / since.elapsed().as_secs_f64() * 100.0;
+                    row(
+                        &format!("idle processor, {how}"),
+                        format!("{share:.2}%, {frames} frames"),
+                        "under 0.5% of a core",
+                    );
+                }
+                writeln!(answer)?;
             }
             _ => {}
         }
     }
-    window.wait()?;
+    let ended = window.wait()?;
+    if !ended.success() {
+        println!("The app stopped before it was done: {ended}");
+    }
     Ok(())
 }
 
 /// Processor seconds so far, then megabytes of memory: this program's alone, and all it has loaded, which includes
 /// the model's file and libraries.
+#[cfg(windows)]
 fn usage(id: u32) -> Option<[f64; 3]> {
     let ask = format!(
         "$p = Get-Process -Id {id}; [string]::Format([cultureinfo]::InvariantCulture, '{{0}} {{1}} {{2}}', $p.CPU, ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB))"
@@ -221,4 +235,24 @@ fn usage(id: u32) -> Option<[f64; 3]> {
     let text = String::from_utf8(shell.stdout).ok()?;
     let numbers: Result<Vec<f64>, _> = text.split_whitespace().map(str::parse).collect();
     numbers.ok()?.try_into().ok()
+}
+
+#[cfg(not(windows))]
+fn usage(id: u32) -> Option<[f64; 3]> {
+    // The kernel counts time in hundredths of a second for programs, whatever it uses itself.
+    const TICKS: f64 = 100.0;
+    let stat = std::fs::read_to_string(format!("/proc/{id}/stat")).ok()?;
+    // The program's name comes first and can hold anything.
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let ticks = fields.get(11)?.parse::<f64>().ok()? + fields.get(12)?.parse::<f64>().ok()?;
+    let status = std::fs::read_to_string(format!("/proc/{id}/status")).ok()?;
+    let size = |name: &str| {
+        let line = status.lines().find_map(|line| line.strip_prefix(name))?;
+        line.split_whitespace().next()?.parse::<f64>().ok()
+    };
+    Some([
+        ticks / TICKS,
+        size("RssAnon:")? / 1024.0,
+        size("VmRSS:")? / 1024.0,
+    ])
 }

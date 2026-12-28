@@ -1,10 +1,10 @@
 //! Drawing, and getting the result back for the encoder. Buffers are made once and reused.
 
-use crate::gpu::Trouble;
+use crate::gpu::trouble;
 use crate::look::{Look, Planes, Source, uniforms};
 use crate::{Gpu, RenderError};
-use std::cell::Cell;
 use std::collections::VecDeque;
+use std::marker::PhantomData;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, OnceLock};
 
@@ -28,12 +28,11 @@ struct Uploaded {
 pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    trouble: Arc<Trouble>,
-    /// Trouble up to here has been reported, or was before this renderer.
-    known: Cell<u64>,
     tools: Arc<Tools>,
     look: wgpu::Buffer,
     uploaded: Option<Uploaded>,
+    /// The card says what went wrong on the thread that asked, so a renderer stays where it was made.
+    stays: PhantomData<*const ()>,
 }
 
 struct Part {
@@ -171,6 +170,8 @@ impl Tools {
 
 impl Renderer {
     pub fn new(gpu: &Gpu) -> Self {
+        // Whatever happened before is not this renderer's doing.
+        trouble();
         let device = &gpu.device;
         Self {
             tools: gpu
@@ -184,10 +185,9 @@ impl Renderer {
                 mapped_at_creation: false,
             }),
             uploaded: None,
+            stays: PhantomData,
             device: device.clone(),
             queue: gpu.queue.clone(),
-            known: Cell::new(gpu.trouble.latest().0),
-            trouble: gpu.trouble.clone(),
         }
     }
 
@@ -338,14 +338,9 @@ impl Renderer {
         self.check()
     }
 
-    /// Fails once for whatever went wrong on the card since the last time.
+    /// Fails once for whatever the card refused since the last time.
     fn check(&self) -> Result<(), RenderError> {
-        let (count, why) = self.trouble.latest();
-        if self.known.replace(count) == count {
-            Ok(())
-        } else {
-            Err(RenderError::Lost(why.into()))
-        }
+        trouble().map_or(Ok(()), |why| Err(RenderError::Lost(why.into())))
     }
 
     fn paint<'a>(
@@ -478,10 +473,8 @@ impl Target {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_picture_too_big_for_the_card_is_an_error_and_not_a_crash() {
-        let gpu = Gpu::headless().unwrap();
-        let mut renderer = Renderer::new(&gpu);
+    fn with_a_picture(gpu: &Gpu) -> Renderer {
+        let mut renderer = Renderer::new(gpu);
         let grey = vec![128; 64 * 64];
         let plane = |stride| {
             Some(crate::Plane {
@@ -503,7 +496,10 @@ mod tests {
             stored: Default::default(),
             planes: [plane(64), plane(64), None],
         });
-        let size = (gpu.device.limits().max_texture_dimension_2d + 2, 64);
+        renderer
+    }
+
+    fn draw(renderer: &mut Renderer, size: (u32, u32)) -> Result<(), RenderError> {
         let whole = saycut_core::Rect {
             x: 0.0,
             y: 0.0,
@@ -522,9 +518,31 @@ mod tests {
             brightness: 1.0,
         };
         let mut target = renderer.target(TargetKind::Rgba, size);
-        let drawn = renderer
-            .draw(&look, &mut target)
-            .and_then(|()| renderer.read(&mut target, |_| ()));
+        renderer.draw(&look, &mut target)?;
+        renderer.read(&mut target, |_| ()).map(|_| ())
+    }
+
+    fn too_big(gpu: &Gpu) -> (u32, u32) {
+        (gpu.device.limits().max_texture_dimension_2d + 2, 64)
+    }
+
+    #[test]
+    fn a_picture_too_big_for_the_card_is_an_error_and_not_a_crash() {
+        let gpu = Gpu::headless().unwrap();
+        let drawn = draw(&mut with_a_picture(&gpu), too_big(&gpu));
         assert!(matches!(drawn, Err(RenderError::Lost(_))), "{drawn:?}");
+    }
+
+    #[test]
+    fn trouble_elsewhere_does_not_stop_a_renderer() {
+        let gpu = Gpu::headless().unwrap();
+        let mut renderer = with_a_picture(&gpu);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let drawn = draw(&mut with_a_picture(&gpu), too_big(&gpu));
+                assert!(drawn.is_err());
+            });
+        });
+        assert_eq!(draw(&mut renderer, (64, 64)), Ok(()));
     }
 }

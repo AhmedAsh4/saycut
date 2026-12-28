@@ -108,6 +108,34 @@ impl VideoReader {
         shown.map(|f| self.download(f)).transpose()
     }
 
+    /// The keyframe at or before `time`, from as little of the file as possible. For small pictures: `at` finds the
+    /// exact frame.
+    pub fn keyframe(&mut self, time: Micros) -> Result<Option<VideoFrame>, MediaError> {
+        self.seek(time)?;
+        if let Some(packet) = self.queued.take() {
+            // Ending the stream here makes the decoder hand over its picture, instead of first asking for enough of
+            // the frames after it to be sure of their order.
+            let mut frame = frame::Video::empty();
+            let sent = self.decoder.send_packet(&packet);
+            let sent = sent.and_then(|()| self.decoder.send_eof());
+            if sent
+                .and_then(|()| self.decoder.receive_frame(&mut frame))
+                .is_ok()
+            {
+                let time = frame.timestamp().map_or(time, |t| self.micros(t));
+                let length = 0;
+                let frame = VideoFrame {
+                    time,
+                    length,
+                    frame,
+                };
+                return self.download(frame).map(Some);
+            }
+            self.seek(time)?;
+        }
+        self.next()?.map(|frame| self.download(frame)).transpose()
+    }
+
     /// The next frame in order. It may still be on the graphics card: see `download`.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<VideoFrame>, MediaError> {

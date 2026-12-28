@@ -2,7 +2,7 @@
 
 use crate::app::Saycut;
 use crate::film::Play;
-use eframe::egui::{Context, ViewportCommand};
+use eframe::egui::{Context, Event, Key, RawInput, ViewportCommand};
 use saycut_core::Micros;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,7 +17,7 @@ const REQUESTS: [&str; 4] = [
     "mute it",
 ];
 const LONGEST_PLAY: Duration = Duration::from_secs(60);
-const IDLE: Duration = Duration::from_secs(8);
+const REST: Duration = Duration::from_secs(8);
 
 enum Stage {
     Launch,
@@ -28,7 +28,10 @@ enum Stage {
     Seek(usize),
     Play,
     Settle,
-    Idle,
+    /// Nothing to do, first with the window in view and then minimised.
+    Rest,
+    Minimised,
+    Done,
 }
 
 pub struct Bench {
@@ -39,6 +42,8 @@ pub struct Bench {
     /// The change is in the frame being painted. It counts once that frame is out.
     painted: bool,
     times: Vec<f64>,
+    /// Frames painted while there was nothing to paint.
+    frames: usize,
 }
 
 impl Bench {
@@ -52,11 +57,71 @@ impl Bench {
             since: Instant::now(),
             painted: false,
             times: Vec::new(),
+            frames: 0,
         })
+    }
+
+    /// Keeps a person or another program from steering the window while it is measured, and says when one tried.
+    pub fn ignore(&self, input: &mut RawInput) {
+        for event in &input.events {
+            let what = match event {
+                Event::PointerButton {
+                    pos, pressed: true, ..
+                } => format!("a mouse click at {:.0}, {:.0}", pos.x, pos.y),
+                // The window opens over whatever was being typed, so what was typed stays private.
+                Event::Key {
+                    key, pressed: true, ..
+                } => match key {
+                    Key::Space | Key::Enter => format!("the {} key", key.name()),
+                    _ => "another key".into(),
+                },
+                Event::AccessKitActionRequest(request) => {
+                    format!("{:?} from another program", request.action)
+                }
+                _ => continue,
+            };
+            println!("ignored\t{what}");
+        }
+        let focus = |event: &Event| matches!(event, Event::WindowFocused(_));
+        input.events.retain(focus);
+        input.dropped_files.clear();
+        input.hovered_files.clear();
+    }
+
+    /// Called whenever the window wakes up, even when it is minimised and paints nothing.
+    pub fn rest(&mut self, context: &Context) {
+        let name = match self.stage {
+            Stage::Rest => "in view",
+            Stage::Minimised => "minimised",
+            _ => return,
+        };
+        if let Some(left) = REST.checked_sub(self.since.elapsed()) {
+            self.frames += 1;
+            return context.request_repaint_after(left);
+        }
+        ask_starter(&format!("rested\t{name}\t{}", self.frames));
+        if let Stage::Rest = self.stage {
+            context.send_viewport_cmd(ViewportCommand::Minimized(true));
+            self.start_rest(Stage::Minimised);
+            context.request_repaint_after(REST);
+        } else {
+            self.stage = Stage::Done;
+            context.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn start_rest(&mut self, stage: Stage) {
+        println!("rest");
+        self.stage = stage;
+        self.since = Instant::now();
+        self.frames = 0;
     }
 
     /// Called at the start of every frame.
     pub fn step(&mut self, app: &mut Saycut, context: &Context) {
+        if matches!(self.stage, Stage::Rest | Stage::Minimised | Stage::Done) {
+            return;
+        }
         context.request_repaint_after(Duration::from_millis(200));
         if matches!(self.stage, Stage::Open) && app.film.is_none() && app.message.is_some() {
             return context.send_viewport_cmd(ViewportCommand::Close);
@@ -70,25 +135,25 @@ impl Bench {
                     || self.since.elapsed() > LONGEST_PLAY
             }
             Stage::Settle => self.since.elapsed() > Duration::from_secs(2),
-            Stage::Idle => {
-                context.request_repaint_after(IDLE);
-                self.since.elapsed() > IDLE
-            }
             _ => app.is_settled(),
         };
         if !done {
             self.painted = false;
         } else if self.painted {
             self.painted = false;
-            self.next(app, context);
+            self.next(app);
         } else {
             self.painted = true;
             context.request_repaint();
         }
     }
 
-    fn next(&mut self, app: &mut Saycut, context: &Context) {
+    fn next(&mut self, app: &mut Saycut) {
         let took = self.since.elapsed().as_secs_f64() * 1000.0;
+        let trouble = app.message.take();
+        if let Some(why) = &trouble {
+            println!("trouble\t{why}");
+        }
         self.stage = match self.stage {
             Stage::Launch => {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -99,10 +164,12 @@ impl Bench {
             }
             Stage::Open => {
                 println!("open\t{took:.0}");
+                ask_starter("memory\topen");
                 ask(app, "loud");
                 Stage::Model
             }
             Stage::Model => {
+                ask_starter("memory\tand the model loaded");
                 ask(app, REQUESTS[0]);
                 Stage::Ask(0)
             }
@@ -148,21 +215,22 @@ impl Bench {
                         there.saturating_sub(seen)
                     );
                 }
-                if let Some(why) = &app.message {
-                    println!("trouble\t{why}");
+                if trouble.is_none()
+                    && self.since.elapsed() <= LONGEST_PLAY
+                    && let Some(film) = &app.film
+                    && film.at < film.timeline.duration()
+                {
+                    println!("trouble\tit paused by itself");
                 }
                 app.pause();
                 Stage::Settle
             }
             Stage::Settle => {
-                println!("idle");
-                Stage::Idle
+                ask_starter("memory\tand played");
+                return self.start_rest(Stage::Rest);
             }
-            Stage::Idle => {
-                println!("done");
-                context.send_viewport_cmd(ViewportCommand::Close);
-                Stage::Idle
-            }
+            // `rest` looks after these.
+            Stage::Rest | Stage::Minimised | Stage::Done => return,
         };
         self.since = Instant::now();
     }
@@ -177,6 +245,13 @@ impl Bench {
         }
         self.times.clear();
     }
+}
+
+/// Says something and waits until whoever started this has measured what it needs. Nothing is timed meanwhile.
+fn ask_starter(line: &str) {
+    println!("{line}");
+    // With nobody there to answer, this returns at once.
+    let _ = std::io::stdin().read_line(&mut String::new());
 }
 
 fn ask(app: &mut Saycut, request: &str) {

@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use saycut_core::{Action, Effect, Micros};
-use saycut_media::{Decode, EditedAudio, EditedFrames, VideoReader, probe};
+use saycut_media::{Decode, EditedAudio, EditedFrames, VideoFrame, VideoReader, probe};
 
 const RATE: u32 = 48_000;
 
@@ -53,6 +53,31 @@ fn frames_from_the_middle_are_the_same_frames() {
                 let near = |a: Micros, b: Micros| (a - b).abs() <= 2;
                 assert!((i == 0 || near(got.0, want.0)) && near(got.1, want.1));
             }
+        }
+    }
+}
+
+#[test]
+fn small_pictures_show_the_keyframe_itself() {
+    for name in ["phone.mp4", "open.mp4", "odd.webm", "hdr.mp4"] {
+        let info = probe(&video(name)).unwrap();
+        let mut quick = VideoReader::open(&info, Decode::Software).unwrap();
+        let mut exact = VideoReader::open(&info, Decode::Software).unwrap();
+        // Backwards, so that every one needs a real jump after the decoder was told it had reached the end.
+        for time in info.keyframes().unwrap().into_iter().rev() {
+            let got = quick.keyframe(time + 10_000).unwrap().unwrap();
+            // In `open.mp4` the index is a frame early for one of them, so the one before it is the right answer.
+            assert!(got.time == time || name == "open.mp4" && got.time < time);
+            let want = exact.at(got.time).unwrap().unwrap();
+            assert_eq!(got.time, want.time, "{name} at {time}");
+            let same = |a: &VideoFrame, b: &VideoFrame| {
+                let (a, b) = (a.planes(info.stored), b.planes(info.stored));
+                let pairs = a.unwrap().planes.into_iter().zip(b.unwrap().planes);
+                pairs
+                    .flat_map(|(a, b)| a.zip(b))
+                    .all(|(a, b)| a.data == b.data)
+            };
+            assert!(same(&got, &want), "{name} at {time}");
         }
     }
 }

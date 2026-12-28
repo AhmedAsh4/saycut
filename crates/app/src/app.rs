@@ -10,7 +10,7 @@ use crate::theme::{self, Icons};
 use crate::thinking::{self, Request};
 use crate::thumbnails::{self, Wanted};
 use crate::{platform, window};
-use eframe::egui::{Context, FontData, ViewportCommand};
+use eframe::egui::{Context, FontData, RawInput, ViewportCommand};
 use saycut_core::{Action, EditError, Edits, Micros, PastEnd, Understood};
 use saycut_media::{Decode, Done, MediaError, beside, export};
 use saycut_render::Gpu;
@@ -51,8 +51,8 @@ pub struct Saycut {
     pub resume: bool,
     /// Requests the model hasn't answered yet.
     asked: usize,
-    /// The order whose picture is on screen.
-    shown: u64,
+    /// The newest order the preview is done with: its picture is on screen, or there is a message why not.
+    answered: u64,
     bench: Option<Bench>,
 }
 
@@ -119,7 +119,7 @@ impl Saycut {
             fonts_asked: Vec::new(),
             resume: false,
             asked: 0,
-            shown: 0,
+            answered: 0,
             bench: Bench::from_environment(&video),
         };
         if let Some(video) = video.filter(|_| app.bench.is_none()) {
@@ -229,7 +229,7 @@ impl Saycut {
                 context
                     .send_viewport_cmd(ViewportCommand::Title(format!("{} - Saycut", film.name)));
                 self.film = Some(film);
-                self.shown = job;
+                self.answered = job;
                 if self.job != job {
                     self.refresh();
                 }
@@ -246,11 +246,12 @@ impl Saycut {
         match picture {
             Ok(picture) if film.play == Play::Paused => {
                 film.picture = picture;
-                self.shown = self.job;
+                self.answered = self.job;
             }
             Ok(picture) => film.ahead.push_back(picture),
             Err(error) => {
                 self.message = Some(error.to_string());
+                self.answered = self.job;
                 self.pause();
             }
         }
@@ -515,9 +516,9 @@ impl Saycut {
         }
     }
 
-    /// Nothing is on its way: the screen shows the newest edit.
+    /// Nothing is on its way: the screen shows the newest edit, or a message why it can't.
     pub fn is_settled(&self) -> bool {
-        self.opening.is_none() && self.asked == 0 && self.shown == self.job
+        self.opening.is_none() && self.asked == 0 && self.answered == self.job
     }
 
     fn close(&mut self, context: &Context) {
@@ -531,7 +532,16 @@ impl Saycut {
 }
 
 impl eframe::App for Saycut {
+    fn raw_input_hook(&mut self, _: &Context, input: &mut RawInput) {
+        if let Some(bench) = &self.bench {
+            bench.ignore(input);
+        }
+    }
+
     fn logic(&mut self, context: &Context, _: &mut eframe::Frame) {
+        if let Some(bench) = &mut self.bench {
+            bench.rest(context);
+        }
         self.listen(context);
         self.close(context);
         self.follow(context);

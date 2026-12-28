@@ -58,10 +58,9 @@ fn draw(
         if inbox.is_waiting() {
             break;
         }
-        let Ok(Some(frame)) = reader.seek(time).and_then(|()| reader.next()) else {
+        let Ok(Some(frame)) = reader.keyframe(time) else {
             continue;
         };
-        let frame = reader.download(frame)?;
         let planes = frame
             .planes(job.info.stored)
             .ok_or(MediaError::UnknownCodec)?;
