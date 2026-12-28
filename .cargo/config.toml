@@ -1,0 +1,3 @@
+# The LGPL FFmpeg build lives in vendor/ffmpeg. See README for where it comes from.
+[env]
+FFMPEG_DIR = { value = "vendor/ffmpeg", relative = true }

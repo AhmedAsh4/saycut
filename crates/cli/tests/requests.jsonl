@@ -1,0 +1,101 @@
+{"text": "my brother photobombs from 0:21 to 0:24, delete that part", "calls": [{"name": "cut", "args": {"from": "0:21", "to": "0:24"}}]}
+{"text": "the speech is between 1:10 and 2:30, I don't need anything else", "calls": [{"name": "keep", "args": {"from": "1:10", "to": "2:30"}}]}
+{"text": "can you just give me 0:33 to 0:47", "calls": [{"name": "keep", "args": {"from": "0:33", "to": "0:47"}}]}
+{"text": "there's a boring stretch from 15s to 40s, skip over it", "calls": [{"name": "cut", "args": {"from": "15s", "to": "40s"}}]}
+{"text": "hang on to 0:08-0:19 and toss the rest", "calls": [{"name": "keep", "args": {"from": "0:08", "to": "0:19"}}]}
+{"text": "the bit from 3:02 to 3:11 is embarrassing, please lose it", "calls": [{"name": "cut", "args": {"from": "3:02", "to": "3:11"}}]}
+{"text": "all I want out of this is 45 to 58 seconds", "calls": [{"name": "keep", "args": {"from": "45s", "to": "58s"}}]}
+{"text": "he swears at 0:52 to 0:54, get that out of there", "calls": [{"name": "cut", "args": {"from": "0:52", "to": "0:54"}}]}
+{"text": "the penalty happens 2:14 to 2:29, crop to that", "calls": [{"name": "keep", "args": {"from": "2:14", "to": "2:29"}}]}
+{"text": "nobody needs to see 0:05 to 0:12", "calls": [{"name": "cut", "args": {"from": "0:05", "to": "0:12"}}]}
+{"text": "use the section between 1:00 and 1:20 only", "calls": [{"name": "keep", "args": {"from": "1:00", "to": "1:20"}}]}
+{"text": "zap everything from 0:30 to 0:36", "calls": [{"name": "cut", "args": {"from": "0:30", "to": "0:36"}}]}
+{"text": "we don't really get going until 14 seconds in, so begin there", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "14s"}}]}
+{"text": "knock 3 seconds off the front", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "3s"}}]}
+{"text": "the intro drags, lose the first 11 seconds", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "11s"}}]}
+{"text": "scrap the first minute", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "1m"}}]}
+{"text": "I start talking at 0:09, drop everything before that", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "0:09"}}]}
+{"text": "pull 6 seconds off the end", "calls": [{"name": "trim", "args": {"mode": "remove_end", "time": "6s"}}]}
+{"text": "the ending is awkward, chop the last 4 seconds", "calls": [{"name": "trim", "args": {"mode": "remove_end", "time": "4s"}}]}
+{"text": "finish it 15 seconds sooner", "calls": [{"name": "trim", "args": {"mode": "remove_end", "time": "15s"}}]}
+{"text": "there's 10 seconds of black screen at the end, delete it", "calls": [{"name": "trim", "args": {"mode": "remove_end", "time": "10s"}}]}
+{"text": "all we need is the first 25 seconds", "calls": [{"name": "trim", "args": {"mode": "keep_start", "time": "25s"}}]}
+{"text": "stop the video at the 1:45 mark", "calls": [{"name": "trim", "args": {"mode": "keep_start", "time": "1:45"}}]}
+{"text": "cap it at 60 seconds", "calls": [{"name": "trim", "args": {"mode": "keep_start", "time": "60s"}}]}
+{"text": "hold on to the first 8 seconds only", "calls": [{"name": "trim", "args": {"mode": "keep_start", "time": "8s"}}]}
+{"text": "I only care about the final 30 seconds", "calls": [{"name": "trim", "args": {"mode": "keep_end", "time": "30s"}}]}
+{"text": "leave me with the last 18 seconds", "calls": [{"name": "trim", "args": {"mode": "keep_end", "time": "18s"}}]}
+{"text": "snip 2 seconds from the start and 5 from the end", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "2s"}}, {"name": "trim", "args": {"mode": "remove_end", "time": "5s"}}]}
+{"text": "the first 4 and last 4 seconds can be deleted", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "4s"}}, {"name": "trim", "args": {"mode": "remove_end", "time": "4s"}}]}
+{"text": "it's landscape right now, I need it upright for stories", "calls": [{"name": "reframe", "args": {"ratio": "9:16", "fit": "crop"}}]}
+{"text": "switch it from horizontal to vertical", "calls": [{"name": "reframe", "args": {"ratio": "9:16", "fit": "crop"}}]}
+{"text": "change this from portrait to landscape", "calls": [{"name": "reframe", "args": {"ratio": "16:9", "fit": "crop"}}]}
+{"text": "get this ready for youtube shorts", "calls": [{"name": "reframe", "args": {"ratio": "9:16", "fit": "crop"}}]}
+{"text": "could you make a square version", "calls": [{"name": "reframe", "args": {"ratio": "1:1", "fit": "crop"}}]}
+{"text": "make it 4 by 5", "calls": [{"name": "reframe", "args": {"ratio": "4:5", "fit": "crop"}}]}
+{"text": "I want a widescreen cut of this", "calls": [{"name": "reframe", "args": {"ratio": "16:9", "fit": "crop"}}]}
+{"text": "turn it vertical without losing the edges", "calls": [{"name": "reframe", "args": {"ratio": "9:16", "fit": "pad"}}]}
+{"text": "square please, and don't chop anything, bars are ok", "calls": [{"name": "reframe", "args": {"ratio": "1:1", "fit": "pad"}}]}
+{"text": "fit it into 16:9 and pad the sides", "calls": [{"name": "reframe", "args": {"ratio": "16:9", "fit": "pad"}}]}
+{"text": "720 is plenty", "calls": [{"name": "resize", "args": {"height": 720.0}}]}
+{"text": "bring the quality down to 480p", "calls": [{"name": "resize", "args": {"height": 480.0}}]}
+{"text": "output it in full HD", "calls": [{"name": "resize", "args": {"height": 1080.0}}]}
+{"text": "can you play this at triple speed", "calls": [{"name": "speed", "args": {"factor": 3.0}}]}
+{"text": "run it at 1.25x", "calls": [{"name": "speed", "args": {"factor": 1.25}}]}
+{"text": "it's too slow, double it", "calls": [{"name": "speed", "args": {"factor": 2.0}}]}
+{"text": "half speed, I want to see the jump", "calls": [{"name": "speed", "args": {"factor": 0.5}}]}
+{"text": "make it crawl at quarter speed", "calls": [{"name": "speed", "args": {"factor": 0.25}}]}
+{"text": "8x speed for the sunset", "calls": [{"name": "speed", "args": {"factor": 8.0}}]}
+{"text": "kill the sound", "calls": [{"name": "volume", "args": {"percent": 0.0}}]}
+{"text": "there's music I can't use, so no audio", "calls": [{"name": "volume", "args": {"percent": 0.0}}]}
+{"text": "I want it silent", "calls": [{"name": "volume", "args": {"percent": 0.0}}]}
+{"text": "turn the volume up to 180%", "calls": [{"name": "volume", "args": {"percent": 180.0}}]}
+{"text": "make the audio three times as loud", "calls": [{"name": "volume", "args": {"percent": 300.0}}]}
+{"text": "cut the loudness in half", "calls": [{"name": "volume", "args": {"percent": 50.0}}]}
+{"text": "bring the volume to 20%", "calls": [{"name": "volume", "args": {"percent": 20.0}}]}
+{"text": "turn it 90 degrees clockwise", "calls": [{"name": "turn", "args": {"how": "right"}}]}
+{"text": "it's lying on its side, rotate it left", "calls": [{"name": "turn", "args": {"how": "left"}}]}
+{"text": "rotate it anticlockwise", "calls": [{"name": "turn", "args": {"how": "left"}}]}
+{"text": "I held the phone upside down, fix that", "calls": [{"name": "turn", "args": {"how": "upside_down"}}]}
+{"text": "flip this 180", "calls": [{"name": "turn", "args": {"how": "upside_down"}}]}
+{"text": "mirror the picture", "calls": [{"name": "turn", "args": {"how": "mirror"}}]}
+{"text": "it's a selfie so everything is flipped, unflip it", "calls": [{"name": "turn", "args": {"how": "mirror"}}]}
+{"text": "lose the color", "calls": [{"name": "effect", "args": {"name": "black_and_white"}}]}
+{"text": "old school black and white please", "calls": [{"name": "effect", "args": {"name": "black_and_white"}}]}
+{"text": "play it from the end to the beginning", "calls": [{"name": "effect", "args": {"name": "reverse"}}]}
+{"text": "make the wave go backwards", "calls": [{"name": "effect", "args": {"name": "reverse"}}]}
+{"text": "ease in from black at the start", "calls": [{"name": "effect", "args": {"name": "fade_in"}}]}
+{"text": "let it fade away at the end", "calls": [{"name": "effect", "args": {"name": "fade_out"}}]}
+{"text": "whatsapp won't take more than 16 MB", "calls": [{"name": "compress", "args": {"mb": 16.0}}]}
+{"text": "squeeze this down to 12 megabytes", "calls": [{"name": "compress", "args": {"mb": 12.0}}]}
+{"text": "the form only accepts files under 4mb", "calls": [{"name": "compress", "args": {"mb": 4.0}}]}
+{"text": "needs to be smaller than 50 MB", "calls": [{"name": "compress", "args": {"mb": 50.0}}]}
+{"text": "I'd like this as a gif", "calls": [{"name": "export", "args": {"format": "gif"}}]}
+{"text": "loop-able gif please", "calls": [{"name": "export", "args": {"format": "gif"}}]}
+{"text": "just the soundtrack as mp3", "calls": [{"name": "export", "args": {"format": "mp3"}}]}
+{"text": "give me the audio track on its own", "calls": [{"name": "export", "args": {"format": "mp3"}}]}
+{"text": "gif from 0:12 to 0:16", "calls": [{"name": "keep", "args": {"from": "0:12", "to": "0:16"}}, {"name": "export", "args": {"format": "gif"}}]}
+{"text": "turn the last 3 seconds into a gif", "calls": [{"name": "trim", "args": {"mode": "keep_end", "time": "3s"}}, {"name": "export", "args": {"format": "gif"}}]}
+{"text": "mp3 of just the first 2 minutes", "calls": [{"name": "trim", "args": {"mode": "keep_start", "time": "2m"}}, {"name": "export", "args": {"format": "mp3"}}]}
+{"text": "vertical, no sound, under 20mb", "calls": [{"name": "reframe", "args": {"ratio": "9:16", "fit": "crop"}}, {"name": "volume", "args": {"percent": 0.0}}, {"name": "compress", "args": {"mb": 20.0}}]}
+{"text": "drop the first 6 seconds and speed the rest up 1.5x", "calls": [{"name": "trim", "args": {"mode": "remove_start", "time": "6s"}}, {"name": "speed", "args": {"factor": 1.5}}]}
+{"text": "keep 0:20 to 0:50, square, and mute it", "calls": [{"name": "keep", "args": {"from": "0:20", "to": "0:50"}}, {"name": "reframe", "args": {"ratio": "1:1", "fit": "crop"}}, {"name": "volume", "args": {"percent": 0.0}}]}
+{"text": "b&w, half speed, fade out at the end", "calls": [{"name": "effect", "args": {"name": "black_and_white"}}, {"name": "speed", "args": {"factor": 0.5}}, {"name": "effect", "args": {"name": "fade_out"}}]}
+{"text": "rotate it right then cut the last 7 seconds", "calls": [{"name": "turn", "args": {"how": "right"}}, {"name": "trim", "args": {"mode": "remove_end", "time": "7s"}}]}
+{"text": "delete 0:15 to 0:18 and make it 720p", "calls": [{"name": "cut", "args": {"from": "0:15", "to": "0:18"}}, {"name": "resize", "args": {"height": 720.0}}]}
+{"text": "make it a reel and turn the sound up to 150%", "calls": [{"name": "reframe", "args": {"ratio": "9:16", "fit": "crop"}}, {"name": "volume", "args": {"percent": 150.0}}]}
+{"text": "flip it upside down and play it in reverse", "calls": [{"name": "turn", "args": {"how": "upside_down"}}, {"name": "effect", "args": {"name": "reverse"}}]}
+{"text": "widescreen with bars and shrink it to 10mb", "calls": [{"name": "reframe", "args": {"ratio": "16:9", "fit": "pad"}}, {"name": "compress", "args": {"mb": 10.0}}]}
+{"text": "take the colour out and slow it to 0.75x", "calls": [{"name": "effect", "args": {"name": "black_and_white"}}, {"name": "speed", "args": {"factor": 0.75}}]}
+{"text": "trim it to 30 seconds and make it 1080p", "calls": [{"name": "trim", "args": {"mode": "keep_start", "time": "30s"}}, {"name": "resize", "args": {"height": 1080.0}}]}
+{"text": "add a title at the start", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "can you remove the guy in the red shirt", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "make the voices clearer", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "put a filter on it like instagram", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "cut out the awkward parts", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "what does this video show", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "make it a bit shorter", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "lets go", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "add a drum beat under it", "calls": [{"name": "unsupported", "args": {}}]}
+{"text": "mute it and add subtitles in arabic", "calls": [{"name": "volume", "args": {"percent": 0.0}}, {"name": "unsupported", "args": {}}]}
+{"text": "make it square and brighten it up", "calls": [{"name": "reframe", "args": {"ratio": "1:1", "fit": "crop"}}, {"name": "unsupported", "args": {}}]}

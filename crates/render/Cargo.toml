@@ -1,0 +1,14 @@
+[package]
+name = "saycut-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+saycut-core.workspace = true
+# The version eframe re-exports, so the app and the exporter share one copy.
+wgpu = { version = "30", default-features = false, features = ["dx12", "vulkan", "wgsl", "std"] }
+
+[lints]
+workspace = true

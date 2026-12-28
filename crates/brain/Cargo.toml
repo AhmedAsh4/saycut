@@ -1,0 +1,17 @@
+[package]
+name = "saycut-brain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# `common` keeps C++ exceptions from crossing into Rust. `dynamic-backends` picks the fastest code the
+# processor can run when the app starts, so one download works on old laptops too.
+llama-cpp-2 = { version = "0.1.161", default-features = false, features = ["common", "dynamic-backends"] }
+# Only so build.rs is told where the DLLs were built.
+llama-cpp-sys-2 = { version = "0.1.161", default-features = false }
+saycut-core.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "saycut-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "saycut"
+path = "src/main.rs"
+
+[dependencies]
+saycut-brain = { path = "../brain" }
+saycut-core.workspace = true
+saycut-media = { path = "../media" }
+saycut-render = { path = "../render" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

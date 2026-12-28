@@ -1,0 +1,439 @@
+//! Decoding frames, on the graphics card when it can and on the processor when it can't.
+
+use crate::error::While;
+use crate::probe::{Info, keep_only, open, stream};
+use crate::{BLINK, MICROS, MediaError};
+use ffmpeg_next as ffmpeg;
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::format::context::Input;
+use ffmpeg_next::software::scaling;
+use ffmpeg_next::{Packet, Rational, Rescale, codec, color, decoder, ffi, frame, threading};
+use saycut_core::{Micros, Orientation};
+use saycut_render::{Colour, Layout, Light, Matrix, Plane, Planes};
+use std::ptr;
+
+pub(crate) const AGAIN: ffmpeg::Error = ffmpeg::Error::Other {
+    errno: ffmpeg::error::EAGAIN,
+};
+/// Decoded frames we may hold on the graphics card besides the ones the decoder needs.
+const HELD_ON_CARD: i32 = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decode {
+    /// D3D11VA, then the processor if the card can't.
+    Hardware,
+    Software,
+}
+
+pub struct VideoFrame {
+    /// When it first shows, counted from the first frame.
+    pub time: Micros,
+    /// How long the file says it shows, or 0.
+    pub(crate) length: Micros,
+    frame: frame::Video,
+}
+
+pub struct VideoReader {
+    info: Info,
+    input: Input,
+    decoder: decoder::Video,
+    base: Rational,
+    decode: Decode,
+    queued: Option<Packet>,
+    sought: Micros,
+    last: Option<Micros>,
+    /// The next frame, already decoded while finding out how long the one before it shows.
+    ahead: Option<VideoFrame>,
+    scaler: Option<scaling::Context>,
+}
+
+impl VideoReader {
+    pub fn open(info: &Info, decode: Decode) -> Result<Self, MediaError> {
+        let mut input = open(&info.path)?;
+        keep_only(&mut input, info.video);
+        let (decoder, decode, base) = {
+            let stream = stream(&input, info.video)?;
+            let hardware = (decode == Decode::Hardware)
+                .then(|| decoder(&stream, decode))
+                .and_then(Result::ok);
+            match hardware {
+                Some(decoder) => (decoder, Decode::Hardware, stream.time_base()),
+                None => (
+                    decoder_or_unknown(&stream)?,
+                    Decode::Software,
+                    stream.time_base(),
+                ),
+            }
+        };
+        Ok(Self {
+            info: info.clone(),
+            input,
+            decoder,
+            base,
+            decode,
+            queued: None,
+            sought: 0,
+            last: None,
+            ahead: None,
+            scaler: None,
+        })
+    }
+
+    /// Which decoder is really in use. It is known for certain after the first frame.
+    pub fn decode(&self) -> Decode {
+        self.decode
+    }
+
+    /// The next `next` is at or before `time`, so frames up to it can be decoded.
+    pub fn seek(&mut self, time: Micros) -> Result<(), MediaError> {
+        self.ahead = None;
+        self.last = None;
+        self.sought = time;
+        self.queued = seek_picture(&mut self.input, self.info.video, self.info.start, time)?;
+        self.decoder.flush();
+        Ok(())
+    }
+
+    /// The frame on screen at `time`.
+    pub fn at(&mut self, time: Micros) -> Result<Option<VideoFrame>, MediaError> {
+        self.seek(time)?;
+        let mut shown = self.next()?;
+        while let Some(next) = self.next()? {
+            if next.time > time + BLINK {
+                self.ahead = Some(next);
+                break;
+            }
+            shown = Some(next);
+        }
+        shown.map(|f| self.download(f)).transpose()
+    }
+
+    /// The next frame in order. It may still be on the graphics card: see `download`.
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> Result<Option<VideoFrame>, MediaError> {
+        if let Some(frame) = self.ahead.take() {
+            return Ok(Some(frame));
+        }
+        loop {
+            let mut frame = frame::Video::empty();
+            match self.decoder.receive_frame(&mut frame) {
+                Ok(()) if self.decode == Decode::Hardware && frame.format() != Pixel::D3D11 => {
+                    self.fall_back()?
+                }
+                Ok(()) => {
+                    let step = (1_000_000.0 / self.info.fps) as Micros;
+                    let time = frame
+                        .timestamp()
+                        .map_or(self.last.map_or(0, |t| t + step), |t| self.micros(t));
+                    // Frames repeat after a fall back.
+                    if self.last.is_none_or(|last| time > last) {
+                        self.last = Some(time);
+                        // SAFETY: the frame is live and this is a plain number.
+                        let length =
+                            unsafe { (*frame.as_ptr()).duration }.rescale(self.base, MICROS);
+                        return Ok(Some(VideoFrame {
+                            time,
+                            length,
+                            frame,
+                        }));
+                    }
+                }
+                Err(ffmpeg::Error::Eof) => return Ok(None),
+                Err(AGAIN) => match self.packet()? {
+                    Some(packet) => match self.decoder.send_packet(&packet) {
+                        // One bad packet costs a frame or two, not the video.
+                        Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
+                        Err(_) if self.decode == Decode::Hardware => self.fall_back()?,
+                        Err(_) => return Err(self.damaged()),
+                    },
+                    None => self.decoder.send_eof().while_("decoding")?,
+                },
+                Err(ffmpeg::Error::InvalidData) => {}
+                Err(_) if self.decode == Decode::Hardware => self.fall_back()?,
+                Err(_) => return Err(self.damaged()),
+            }
+        }
+    }
+
+    /// Brings a frame into ordinary memory, in a layout the renderer reads.
+    pub fn download(&mut self, shown: VideoFrame) -> Result<VideoFrame, MediaError> {
+        let VideoFrame {
+            time,
+            length,
+            mut frame,
+        } = shown;
+        // SAFETY: the frame is live and these are plain numbers.
+        if unsafe { (*frame.as_ptr()).linesize }
+            .iter()
+            .any(|stride| *stride < 0)
+        {
+            // Stored bottom row first, which safe slices can't describe.
+            return Err(MediaError::UnknownCodec);
+        }
+        if frame.format() == Pixel::D3D11 {
+            let mut copy = frame::Video::empty();
+            // SAFETY: both frames are live. `copy` is empty, so FFmpeg allocates it to fit `frame`, whose
+            // graphics card buffers it holds a reference to. The second call copies times and colour tags.
+            let code = unsafe {
+                match ffi::av_hwframe_transfer_data(copy.as_mut_ptr(), frame.as_ptr(), 0) {
+                    0 => ffi::av_frame_copy_props(copy.as_mut_ptr(), frame.as_ptr()),
+                    error => error,
+                }
+            };
+            if code < 0 {
+                return Err(ffmpeg::Error::from(code))
+                    .while_("copying a frame from the graphics card");
+            }
+            frame = copy;
+        }
+        if layout(frame.format()).is_none() {
+            frame = self.convert(&frame)?;
+        }
+        Ok(VideoFrame {
+            time,
+            length,
+            frame,
+        })
+    }
+
+    /// Only for rare layouts, such as 4:2:2 from cameras and RGB from screen recorders.
+    fn convert(&mut self, frame: &frame::Video) -> Result<frame::Video, MediaError> {
+        let (width, height) = (frame.width(), frame.height());
+        // SAFETY: the descriptor table is static, and the pointer is checked for null.
+        let (deep, rgb) = unsafe {
+            ffi::av_pix_fmt_desc_get(frame.format().into())
+                .as_ref()
+                .map_or((false, false), |d| {
+                    (
+                        d.comp[0].depth > 8,
+                        d.flags & ffi::AV_PIX_FMT_FLAG_RGB as u64 != 0,
+                    )
+                })
+        };
+        let full = matches!(
+            frame.format(),
+            Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P
+        );
+        let to = match (deep, full) {
+            (true, _) => Pixel::YUV420P10LE,
+            (_, true) => Pixel::YUVJ420P,
+            _ => Pixel::YUV420P,
+        };
+        let same = |s: &scaling::Context| {
+            let from = s.input();
+            (from.format, from.width, from.height) == (frame.format(), width, height)
+        };
+        if !self.scaler.as_ref().is_some_and(same) {
+            let flags = scaling::Flags::BILINEAR | scaling::Flags::ACCURATE_RND;
+            let scaler =
+                scaling::Context::get(frame.format(), width, height, to, width, height, flags);
+            self.scaler = Some(scaler.map_err(|_| MediaError::UnknownCodec)?);
+        }
+        let mut out = frame::Video::empty();
+        if let Some(scaler) = &mut self.scaler {
+            scaler.run(frame, &mut out).while_("converting a frame")?;
+        }
+        // SAFETY: both frames are live, and this only copies times and colour tags.
+        unsafe { ffi::av_frame_copy_props(out.as_mut_ptr(), frame.as_ptr()) };
+        if rgb {
+            out.set_color_space(color::Space::SMPTE170M);
+            out.set_color_range(color::Range::MPEG);
+        }
+        Ok(out)
+    }
+
+    fn packet(&mut self) -> Result<Option<Packet>, MediaError> {
+        if let Some(packet) = self.queued.take() {
+            return Ok(Some(packet));
+        }
+        next_packet(&mut self.input, self.info.video).map_err(|_| self.damaged())
+    }
+
+    fn fall_back(&mut self) -> Result<(), MediaError> {
+        self.decoder = decoder_or_unknown(&stream(&self.input, self.info.video)?)?;
+        self.decode = Decode::Software;
+        let (sought, last) = (self.sought, self.last);
+        self.seek(last.unwrap_or(sought))?;
+        self.last = last;
+        Ok(())
+    }
+
+    fn damaged(&self) -> MediaError {
+        MediaError::Damaged(self.last.unwrap_or(self.sought))
+    }
+
+    fn micros(&self, time: i64) -> Micros {
+        time.rescale(self.base, MICROS) - self.info.start
+    }
+}
+
+/// Moves to a keyframe that shows at or before `time`, or to the first one, and returns its packet.
+pub(crate) fn seek_picture(
+    input: &mut Input,
+    index: usize,
+    start: Micros,
+    time: Micros,
+) -> Result<Option<Packet>, MediaError> {
+    const STEP: &str = "moving to another part of the video";
+    let base = stream(input, index)?.time_base();
+    let (mut target, mut back) = (time, 1_000_000);
+    loop {
+        let at = start + target.max(0);
+        input
+            .seek(at, ..at)
+            .or_else(|_| input.seek(at, ..))
+            .while_(STEP)?;
+        let mut packet = next_packet(input, index).while_(STEP)?;
+        // Some formats land between keyframes, where nothing decodes.
+        while target > 0 && packet.as_ref().is_some_and(|p| !p.is_key()) {
+            packet = next_packet(input, index).while_(STEP)?;
+        }
+        // A keyframe is stored earlier than it shows, so the one found may still be too late.
+        let shows = packet
+            .as_ref()
+            // AVI only keeps decoding times.
+            .and_then(|p| p.pts().or(p.dts()))
+            .map(|t| t.rescale(base, MICROS) - start);
+        if shows.is_some_and(|t| t <= time) {
+            return Ok(packet);
+        }
+        if target <= 0 {
+            // Broadcast streams can only be searched roughly, which may skip their first keyframe.
+            return if to_first_byte(input) {
+                next_packet(input, index).while_(STEP)
+            } else {
+                Ok(packet)
+            };
+        }
+        target -= back;
+        back *= 2;
+    }
+}
+
+/// Goes back to the very start of a broadcast stream. False, with nothing changed, for any other format:
+/// those have an index, and some can't be read from any byte.
+pub(crate) fn to_first_byte(input: &mut Input) -> bool {
+    if !input.format().name().starts_with("mpeg") {
+        return false;
+    }
+    // SAFETY: the input is open, and this only moves its reading position.
+    unsafe { ffi::av_seek_frame(input.as_mut_ptr(), -1, 0, ffi::AVSEEK_FLAG_BYTE) >= 0 }
+}
+
+/// Bad reads in a row before a file is given up on, so a damaged one can't keep us here for ever.
+const MOST_BAD_READS: u32 = 1000;
+
+/// The next packet of one stream, or `None` at the end.
+pub(crate) fn next_packet(
+    input: &mut Input,
+    stream: usize,
+) -> Result<Option<Packet>, ffmpeg::Error> {
+    let mut packet = Packet::empty();
+    let mut bad = 0;
+    loop {
+        match packet.read(input) {
+            Ok(()) if packet.stream() == stream => return Ok(Some(packet)),
+            Ok(()) => bad = 0,
+            Err(ffmpeg::Error::InvalidData) if bad < MOST_BAD_READS => bad += 1,
+            Err(ffmpeg::Error::Eof) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn decoder_or_unknown(stream: &ffmpeg::Stream<'_>) -> Result<decoder::Video, MediaError> {
+    decoder(stream, Decode::Software).map_err(|_| MediaError::UnknownCodec)
+}
+
+pub(crate) fn decoder(
+    stream: &ffmpeg::Stream<'_>,
+    decode: Decode,
+) -> Result<decoder::Video, ffmpeg::Error> {
+    let mut context = codec::Context::from_parameters(stream.parameters())?;
+    match decode {
+        Decode::Software => context.set_threading(threading::Config::kind(threading::Type::Frame)),
+        Decode::Hardware => {
+            // SAFETY: `context` isn't open yet, which is when FFmpeg wants these set. It takes over the
+            // device reference made here and frees it with itself. On failure nothing was allocated.
+            // FFmpeg's own format choice then prefers the device, and skips it if the card can't.
+            unsafe {
+                let mut device = ptr::null_mut();
+                let kind = ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA;
+                let code =
+                    ffi::av_hwdevice_ctx_create(&mut device, kind, ptr::null(), ptr::null_mut(), 0);
+                if code < 0 {
+                    return Err(code.into());
+                }
+                let context = context.as_mut_ptr();
+                (*context).hw_device_ctx = device;
+                (*context).extra_hw_frames = HELD_ON_CARD;
+                (*context).thread_count = 1;
+            }
+        }
+    }
+    let mut decoder = context.decoder();
+    decoder.set_packet_time_base(stream.time_base());
+    decoder.video()
+}
+
+fn layout(format: Pixel) -> Option<Layout> {
+    match format {
+        Pixel::NV12 => Some(Layout::Nv12),
+        Pixel::P010LE => Some(Layout::P010),
+        Pixel::YUV420P | Pixel::YUVJ420P => Some(Layout::I420),
+        Pixel::YUV420P10LE => Some(Layout::I420P10),
+        _ => None,
+    }
+}
+
+impl VideoFrame {
+    /// Only after `download`; before it there is nothing in memory to point at.
+    pub fn planes(&self, stored: Orientation) -> Option<Planes<'_>> {
+        let frame = &self.frame;
+        let layout = layout(frame.format())?;
+        let plane = |i: usize| {
+            (i < frame.planes()).then(|| Plane {
+                data: frame.data(i),
+                stride: frame.stride(i) as u32,
+            })
+        };
+        Some(Planes {
+            width: frame.width(),
+            height: frame.height(),
+            layout,
+            colour: self.colour(),
+            stored,
+            planes: [plane(0), plane(1), plane(2)],
+        })
+    }
+
+    pub(crate) fn colour(&self) -> Colour {
+        let frame = &self.frame;
+        // Untagged video follows the old rule: standard definition is BT.601, anything bigger BT.709.
+        let small =
+            frame.width().max(frame.height()) < 1280 && frame.width().min(frame.height()) <= 576;
+        Colour {
+            matrix: match frame.color_space() {
+                color::Space::BT709 => Matrix::Bt709,
+                color::Space::BT2020NCL | color::Space::BT2020CL => Matrix::Bt2020,
+                color::Space::Unspecified if !small => Matrix::Bt709,
+                _ => Matrix::Bt601,
+            },
+            full_range: frame.color_range() == color::Range::JPEG
+                || frame.format() == Pixel::YUVJ420P,
+            light: match frame.color_transfer_characteristic() {
+                color::TransferCharacteristic::SMPTE2084 => Light::Pq,
+                color::TransferCharacteristic::ARIB_STD_B67 => Light::Hlg,
+                _ => Light::Sdr,
+            },
+            wide: frame.color_primaries() == color::Primaries::BT2020,
+            chroma_centred: frame.chroma_location() == ffmpeg::chroma::Location::Center,
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        (0..self.frame.planes())
+            .map(|i| self.frame.data(i).len())
+            .sum()
+    }
+}

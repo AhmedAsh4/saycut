@@ -1,0 +1,12 @@
+{"text":"cut from 1:02:03 to 1:05:00","calls":[{"name":"cut","args":{"from":"1:02:03","to":"1:05:00"}}]}
+{"text":"keep 1:10:00 to 1:12:30","calls":[{"name":"keep","args":{"from":"1:10:00","to":"1:12:30"}}]}
+{"text":"delete 0:59:30 to 1:01:15","calls":[{"name":"cut","args":{"from":"59:30","to":"1:01:15"}}]}
+{"text":"only keep 1:30:00 to 1:45:00","calls":[{"name":"keep","args":{"from":"1:30:00","to":"1:45:00"}}]}
+{"text":"remove everything between 1:00:00 and 1:20:00","calls":[{"name":"cut","args":{"from":"1:00:00","to":"1:20:00"}}]}
+{"text":"start the video at 1:15:20","calls":[{"name":"trim","args":{"mode":"remove_start","time":"1:15:20"}}]}
+{"text":"stop the video at 1:40:00","calls":[{"name":"trim","args":{"mode":"keep_start","time":"1:40:00"}}]}
+{"text":"cut the first hour","calls":[{"name":"trim","args":{"mode":"remove_start","time":"60m"}}]}
+{"text":"keep the last hour","calls":[{"name":"trim","args":{"mode":"keep_end","time":"60m"}}]}
+{"text":"cut the first 90 minutes","calls":[{"name":"trim","args":{"mode":"remove_start","time":"90m"}}]}
+{"text":"keep 62:03 to 65:10","calls":[{"name":"keep","args":{"from":"62:03","to":"65:10"}}]}
+{"text":"cut 90 to 120","calls":[{"name":"cut","args":{"from":"90","to":"120"}}]}
