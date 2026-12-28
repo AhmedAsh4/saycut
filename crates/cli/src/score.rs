@@ -1,6 +1,7 @@
 //! Scores the model on requests with known answers, with and without the grammar.
 
-use crate::{Outcome, load};
+use crate::Outcome;
+use crate::work::Model;
 use saycut_brain::{BrainError, Session, default_threads};
 use saycut_core::{Action, EditSpec, Edits, PastEnd, Source, Understood};
 use serde_json::Value;
@@ -19,7 +20,7 @@ pub fn run(path: &str, threads: Option<&str>) -> Outcome {
     let threads = threads.map_or(Ok(default_threads()), str::parse)?;
     let cases = read(path)?;
     let started = Instant::now();
-    let brain = load()?;
+    let brain = Model::default().load()?;
     let mut session = brain.session(threads)?;
     session.ask("mute it")?;
     println!(

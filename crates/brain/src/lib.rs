@@ -22,6 +22,8 @@ const BEFORE: &str = "<bos><start_of_turn>user\n";
 const AFTER: &str = "<end_of_turn>\n<start_of_turn>model\n";
 const MOST_ANSWER_TOKENS: usize = 110;
 const MOST_REQUEST_TOKENS: usize = 256;
+/// Tokens are rarely longer than this. Text beyond it isn't even worth counting.
+const MOST_REQUEST_BYTES: usize = MOST_REQUEST_TOKENS * 16;
 const CONTEXT_TOKENS: u32 = 512;
 
 #[derive(Debug)]
@@ -178,6 +180,9 @@ impl Session<'_> {
 
     /// The request is tokenized on its own, so text that looks like a control token stays text.
     fn prompt(&self, request: &str) -> Result<Vec<LlamaToken>, BrainError> {
+        if request.len() > MOST_REQUEST_BYTES {
+            return Err(BrainError::TooLong);
+        }
         let vocab = self.model.vocab();
         let request = vocab.tokenize(request.trim().as_bytes(), false, false);
         if request.len() > MOST_REQUEST_TOKENS {

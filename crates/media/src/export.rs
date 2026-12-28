@@ -10,7 +10,7 @@ use crate::sound::Sound;
 use crate::{Decode, Info, MediaError};
 use ffmpeg_next::codec;
 use saycut_core::{
-    EditKind, Edits, Format, Frame, Micros, Orientation, Output, Rect, Span, Timeline,
+    Bitrate, EditKind, Edits, Format, Frame, Micros, Orientation, Output, Rect, Span, Timeline,
 };
 use saycut_render::{Gpu, Look, Renderer, TargetKind};
 use std::path::{Path, PathBuf};
@@ -51,8 +51,19 @@ pub struct Done {
     pub missed_limit: Option<u64>,
 }
 
+/// What an export would do, worked out without saving anything.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plan {
+    pub route: Route,
+    pub duration: Micros,
+    /// `None` for sound only.
+    pub size: Option<(u32, u32)>,
+    /// A guess. How well a picture compresses isn't known until it is encoded.
+    pub bytes: u64,
+}
+
 /// Work decided before anything is written.
-enum Plan {
+enum Work {
     Copy(Vec<Piece>),
     SmartCut(Vec<Piece>),
     Encode,
@@ -71,13 +82,65 @@ struct Job<'a> {
     cancel: &'a AtomicBool,
 }
 
-/// Which way an export would go, for planning without saving.
-pub fn route(info: &Info, edits: &Edits) -> Result<Route, MediaError> {
-    Ok(match plan(info, edits, &edits.output(1.0)?)? {
-        Plan::Copy(_) => Route::Copy,
-        Plan::SmartCut(_) => Route::SmartCut,
-        Plan::Encode => Route::Encode,
-        Plan::SoundOnly => Route::SoundOnly,
+/// Plans an export the same way `export` does, but writes nothing.
+pub fn plan(info: &Info, edits: &Edits) -> Result<Plan, MediaError> {
+    let output = edits.output(1.0)?;
+    let route = match work(info, edits, &output)? {
+        Work::Copy(_) => Route::Copy,
+        Work::SmartCut(_) => Route::SmartCut,
+        Work::Encode => Route::Encode,
+        Work::SoundOnly => Route::SoundOnly,
+    };
+    let limit = size_limit(edits);
+    let guess = guess(info, edits, &output, route);
+    Ok(Plan {
+        route,
+        duration: output.duration,
+        size: size(info, &output, route),
+        bytes: limit.map_or(guess, |limit| guess.min(limit)),
+    })
+}
+
+fn guess(info: &Info, edits: &Edits, output: &Output, route: Route) -> u64 {
+    /// Measured on ordinary clips. Noise makes it more, flat colour less.
+    const GIF_BYTES_PER_PIXEL: f64 = 0.5;
+    let seconds = output.duration as f64 / 1e6;
+    let kept: Micros = edits.timeline().segments.iter().map(|s| s.len()).sum();
+    let share = info.bytes as f64 * kept as f64 / info.duration as f64;
+    let (width, height) = output.frame.picture;
+    let pixels = f64::from(width) * f64::from(height);
+    let bytes = match (route, output.format, output.bitrate) {
+        (Route::SoundOnly, ..) => f64::from(MP3_KBPS) * 125.0 * seconds,
+        (Route::Copy | Route::SmartCut, ..) => share,
+        (Route::Encode, Some(Format::Gif), _) => {
+            let fps = output.max_fps.map_or(info.fps, f64::from).min(info.fps);
+            pixels * fps * seconds * GIF_BYTES_PER_PIXEL
+        }
+        (Route::Encode, _, rate) => {
+            // Encoded to look the same, so it costs about what the original did for each pixel.
+            let original = f64::from(info.width) * f64::from(info.height);
+            // Speeding up drops frames. Slowing down shows the same ones for longer.
+            let shown = kept.min(output.duration) as f64 / kept as f64;
+            let same = share * shown * (pixels / original).min(1.0);
+            let most = |b: Bitrate| (b.video_kbps + f64::from(b.audio_kbps)) * 125.0 * seconds;
+            rate.map_or(same, |rate| same.min(most(rate)))
+        }
+    };
+    bytes as u64
+}
+
+fn size(info: &Info, output: &Output, route: Route) -> Option<(u32, u32)> {
+    match route {
+        Route::SoundOnly => None,
+        Route::Copy | Route::SmartCut => Some((info.width, info.height)),
+        Route::Encode => Some(output.frame.canvas),
+    }
+}
+
+fn size_limit(edits: &Edits) -> Option<u64> {
+    edits.list().iter().find_map(|edit| match edit.kind {
+        EditKind::Compress { mb } => Some((mb * BYTES_PER_MB) as u64),
+        _ => None,
     })
 }
 
@@ -99,11 +162,8 @@ pub fn export(
         Some(Format::Mp3) => "mp3",
     };
     let mut decode = decode;
-    let limit = edits.list().iter().find_map(|edit| match edit.kind {
-        EditKind::Compress { mb } => Some((mb * BYTES_PER_MB) as u64),
-        _ => None,
-    });
-    let mut plan = plan(info, edits, &output)?;
+    let limit = size_limit(edits);
+    let mut plan = work(info, edits, &output)?;
     let file = Partial::claim(&to.with_extension(extension))?;
     let mut renderer: Option<Renderer> = None;
     let (mut squeeze, mut furthest) = (1.0, 0.0);
@@ -130,7 +190,7 @@ pub fn export(
                 Ok(())
             }
         };
-        let needs_card = !matches!(plan, Plan::Copy(_) | Plan::SoundOnly);
+        let needs_card = !matches!(plan, Work::Copy(_) | Work::SoundOnly);
         if needs_card && renderer.is_none() {
             renderer = Some(match gpu {
                 Some(gpu) => Renderer::new(gpu),
@@ -138,11 +198,11 @@ pub fn export(
             });
         }
         let result = match (&mut plan, &mut renderer) {
-            (Plan::SoundOnly, _) => job.sound_only(&mut step).map(|()| (Route::SoundOnly, None)),
-            (Plan::Copy(pieces), _) => job
+            (Work::SoundOnly, _) => job.sound_only(&mut step).map(|()| (Route::SoundOnly, None)),
+            (Work::Copy(pieces), _) => job
                 .join(pieces, None, &mut step)
                 .map(|_| (Route::Copy, None)),
-            (Plan::SmartCut(pieces), Some(renderer)) => job
+            (Work::SmartCut(pieces), Some(renderer)) => job
                 .join(pieces, Some(renderer), &mut step)
                 .map(|name| (Route::SmartCut, name)),
             (_, Some(renderer)) if output.format == Some(Format::Gif) => job
@@ -156,8 +216,8 @@ pub fn export(
         let (route, encoder) = match result {
             Ok(done) => done,
             // The pieces wouldn't join. Encoding everything always works.
-            Err(MediaError::Internal(..)) if matches!(plan, Plan::Copy(_) | Plan::SmartCut(_)) => {
-                plan = Plan::Encode;
+            Err(MediaError::Internal(..)) if matches!(plan, Work::Copy(_) | Work::SmartCut(_)) => {
+                plan = Work::Encode;
                 continue;
             }
             // Some drivers decode but can't hand the picture over.
@@ -177,22 +237,17 @@ pub fn export(
             squeeze *= limit as f64 / bytes as f64 * MARGIN;
             output = edits.output(squeeze)?;
             // Copies are as big as they are. Only encoding can shrink them.
-            if matches!(plan, Plan::Copy(_) | Plan::SmartCut(_)) {
-                plan = Plan::Encode;
+            if matches!(plan, Work::Copy(_) | Work::SmartCut(_)) {
+                plan = Work::Encode;
             }
             continue;
         }
-        let size = match route {
-            Route::SoundOnly => None,
-            Route::Copy | Route::SmartCut => Some((info.width, info.height)),
-            Route::Encode => Some(output.frame.canvas),
-        };
         progress(1.0);
         return Ok(Done {
             path: file.finish(),
             bytes,
             duration: output.duration,
-            size,
+            size: size(info, &output, route),
             route,
             encoder,
             missed_limit,
@@ -201,9 +256,9 @@ pub fn export(
     Err(MediaError::Cancelled)
 }
 
-fn plan(info: &Info, edits: &Edits, output: &Output) -> Result<Plan, MediaError> {
+fn work(info: &Info, edits: &Edits, output: &Output) -> Result<Work, MediaError> {
     if output.format == Some(Format::Mp3) {
-        return Ok(Plan::SoundOnly);
+        return Ok(Work::SoundOnly);
     }
     let picture_untouched = edits.list().iter().all(|edit| match edit.kind {
         EditKind::Range { .. } | EditKind::Volume { .. } => true,
@@ -211,7 +266,7 @@ fn plan(info: &Info, edits: &Edits, output: &Output) -> Result<Plan, MediaError>
         _ => false,
     });
     if !picture_untouched || !fits_mp4(info.codec) {
-        return Ok(Plan::Encode);
+        return Ok(Work::Encode);
     }
     let mut cutter = Cutter::open(info)?;
     let mut pieces = Vec::new();
@@ -223,14 +278,14 @@ fn plan(info: &Info, edits: &Edits, output: &Output) -> Result<Plan, MediaError>
         .filter(|p| matches!(p, Piece::Copy { .. }))
         .count();
     if copied == pieces.len() {
-        return Ok(Plan::Copy(pieces));
+        return Ok(Work::Copy(pieces));
     }
     if copied == 0 {
-        return Ok(Plan::Encode);
+        return Ok(Work::Encode);
     }
     Ok(match matching_encoder(info)? {
-        Some(_) => Plan::SmartCut(pieces),
-        None => Plan::Encode,
+        Some(_) => Work::SmartCut(pieces),
+        None => Work::Encode,
     })
 }
 

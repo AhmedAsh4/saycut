@@ -67,10 +67,10 @@ pub struct EditSpec {
     pub ratio: Option<Ratio>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<Fit>,
-    /// Crop position, 0 left to 1 right
+    /// Crop to 0 left, 0.5 middle, 1 right
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x: Option<f64>,
-    /// Crop position, 0 top to 1 bottom
+    /// Crop to 0 top, 1 bottom
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y: Option<f64>,
     /// 360, 480, 720 or 1080

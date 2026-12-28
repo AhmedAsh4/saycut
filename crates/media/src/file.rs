@@ -49,6 +49,10 @@ impl Partial {
                 name.push(extension);
             }
             let path = path.with_file_name(name);
+            // A link to a file that isn't there yet would make Windows create it wherever the link points.
+            if fs::symlink_metadata(&path).is_ok() {
+                continue;
+            }
             let mut options = File::options();
             options.write(true).create_new(true);
             #[cfg(windows)]
@@ -62,8 +66,6 @@ impl Partial {
                     });
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                // Windows says "denied" for a folder with that name.
-                Err(_) if path.is_dir() => {}
                 Err(error) => return Err(MediaError::CantWrite(reason(error.kind()).into())),
             }
         }
@@ -106,6 +108,23 @@ fn reason(kind: ErrorKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_nowhere_is_a_taken_name() {
+        let folder = std::env::temp_dir().join(format!("saycut-link-{}", std::process::id()));
+        fs::create_dir_all(folder.join("elsewhere")).unwrap();
+        let target = folder.join("elsewhere/made.mp4");
+        // Needs administrator rights or developer mode.
+        if std::os::windows::fs::symlink_file(&target, folder.join("a.mp4")).is_ok() {
+            let claimed = Partial::claim(&folder.join("a.mp4")).unwrap();
+            assert_eq!(claimed.path(), folder.join("a-2.mp4"));
+            assert!(!target.exists());
+        } else {
+            println!("skipped: this account can't make links");
+        }
+        fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn names_are_numbered_and_unfinished_files_disappear() {

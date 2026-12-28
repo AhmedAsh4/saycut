@@ -319,6 +319,12 @@ pub(crate) fn matching_encoder(info: &Info) -> Result<Option<VideoEncoder>, Medi
     }
     let input = open(&info.path)?;
     let theirs = stream(&input, info.video)?.parameters();
+    // SAFETY: the parameters are live and this is a plain number.
+    let reorders = unsafe { (*theirs.as_ptr()).video_delay } > 0;
+    // Ours never does, so the headers would differ. Starting an encoder to find that out takes 200 ms.
+    if reorders {
+        return Ok(None);
+    }
     let encoder = VideoEncoder::open(size, info.fps, Quality::Good)?;
     let ours = headers(extradata(&encoder.parameters()));
     let same = ours.is_some()

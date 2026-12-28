@@ -71,7 +71,7 @@ fn pull(graph: &mut filter::Graph) -> Result<Option<frame::Video>, MediaError> {
     }
 }
 
-fn picture(size: (u32, u32), at: Micros, pixels: &Pixels<'_>) -> frame::Video {
+pub(crate) fn picture(size: (u32, u32), at: Micros, pixels: &Pixels<'_>) -> frame::Video {
     let mut frame = frame::Video::new(Pixel::RGBA, size.0, size.1);
     let (stride, row) = (frame.stride(0), size.0 as usize * 4);
     if let Some(&(from, from_stride)) = pixels.first() {

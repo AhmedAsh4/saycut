@@ -11,21 +11,23 @@ mod gif;
 mod mux;
 mod probe;
 mod sound;
+mod still;
 mod tempo;
 mod video;
 
 pub use error::MediaError;
-pub use export::{Done, Route, export, look, route};
+pub use export::{Done, Plan, Route, export, look, plan};
 pub use file::beside;
 pub use probe::{Info, probe};
+pub use still::stills;
 pub use video::{Decode, VideoFrame, VideoReader};
 
 use ffmpeg_next as ffmpeg;
 use saycut_core::Micros;
 
-/// Frames that would show for less than this are rounding, not frames.
 /// A video that stops this much before it should has lost its end.
-pub(crate) const MISSING: saycut_core::Micros = 1_000_000;
+const MISSING: Micros = 1_000_000;
+/// Frames that would show for less than this are rounding, not frames.
 const BLINK: Micros = 1_000;
 const MICROS: ffmpeg::Rational = ffmpeg::Rational(1, 1_000_000);
 
