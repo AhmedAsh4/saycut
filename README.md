@@ -63,27 +63,30 @@ claude mcp add saycut -- saycut mcp --allow C:\Videos
 
 ## Speed
 
-Ryzen 5 7600, RX 9070, Windows 11, 1080p unless it says otherwise. These were taken before the last round of
-optimisation, which made seeking about 15% quicker in the window and planning a cut much lighter. Memory has been cut
-since too: on a Windows machine without a graphics card, from 439 to 192 MB with a video and the model open, and from
-723 to 199 MB after playing.
+Ryzen 5 7600, RX 9070, Windows 11, 1080p at 30 fps unless it says otherwise. Each is the middle of three runs on
+29 December 2026, or of two for 4K60. The first run, right after building, was slower to start: 2.9 s to the window and
+227 ms to the first frame. Memory was cut just before, from 601 to 363 MB with a video and the model open, and from 632
+to 423 MB after playing. With 4K60 the same two are now 577 and 665 MB.
 
 | | Measured | Goal |
 |---|---|---|
-| Launch to window | 286 ms | under 300 ms |
-| Open to first frame | **328 ms** | under 150 ms |
-| Enter to edit visible | 103 ms | under 200 ms |
-| Seek to a frame | **83 ms** | under 50 ms |
-| Dropped frames in 60 s of 4K60 | 0 of 3582 | 0 |
-| Export with the graphics card | 18.6x real time | at least 8x |
-| Export by copying, for cuts on keyframes | 574 MB/s | as fast as the disk |
-| Memory with a video and the model open | **611 MB** | under 350 MB |
-| Reading a video's details | 73 ms | under 100 ms |
-| Agent server start | 18 ms | under 100 ms |
+| Launch to window | 262 ms | under 300 ms |
+| Open to first frame | 130 ms | under 150 ms |
+| Enter to edit visible | 96 ms | under 200 ms |
+| Seek to a frame | 34 ms | under 50 ms |
+| First seek after 10 s of rest | **105 ms** | under 50 ms |
+| Dropped frames in 60 s of 4K60 | 0 of 3594 | 0 |
+| Export with the graphics card | 16.1x real time | at least 8x |
+| Export by copying, for cuts on keyframes | 341 MB/s | as fast as the disk |
+| Memory with a video and the model open | **363 MB** | under 350 MB |
+| Memory after playing | **423 MB** | under 350 MB |
+| Memory after 10 s of rest | 300 MB | under 350 MB |
+| Reading a video's details | 67 ms | under 100 ms |
+| Agent server start | 16 ms | under 100 ms |
 | Download, with the small model | 95 MB | under 130 MB |
 
-Bold misses its goal. With AMD's driver on this computer, any open window drawn by the graphics card, even an empty
-one, also keeps one processor core busy.
+Bold misses its goal. The download wasn't measured again. With AMD's driver on this computer, any open window drawn by
+the graphics card, even an empty one, also keeps one processor core busy.
 
 Run it on your own computer with `saycut bench <video>`.
 
