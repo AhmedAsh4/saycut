@@ -96,13 +96,7 @@ impl Brain {
         let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(CONTEXT_TOKENS))
             .with_n_batch(CONTEXT_TOKENS)
-            .with_n_ubatch(
-                if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("model")) {
-                    512
-                } else {
-                    READ_TOKENS
-                },
-            )
+            .with_n_ubatch(READ_TOKENS)
             .with_n_threads(threads)
             .with_n_threads_batch(threads);
         let context = self

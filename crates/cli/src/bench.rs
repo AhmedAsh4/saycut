@@ -134,7 +134,7 @@ fn frames(path: &Path, gpu: &Gpu, decode: Decode) -> Result<(), Box<dyn Error>> 
         let started = Instant::now();
         let frame = reader.at(time)?.ok_or("no frame")?;
         let decoded = ms(started);
-        renderer.upload(&frame.planes(info.stored).ok_or("a layout we can't draw")?);
+        renderer.upload(&frame.planes(info.stored).ok_or("a layout we can't draw")?)?;
         renderer.draw(&look(&output, time), &mut target)?;
         // Reading back waits for the card, so the frame has really been drawn.
         renderer.read(&mut target, |_| ())?;

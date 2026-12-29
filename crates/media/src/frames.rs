@@ -252,7 +252,7 @@ impl Pass<'_> {
                     .frame
                     .planes(self.stored)
                     .ok_or(MediaError::UnknownCodec)?;
-                renderer.upload(&planes);
+                renderer.upload(&planes)?;
                 renderer.draw(&look(shot.at), &mut target)?;
                 times.push_back((shot.at, shot.until));
                 if target.is_full()

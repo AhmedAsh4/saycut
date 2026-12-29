@@ -59,7 +59,7 @@ fn draw_all(
         let source = timeline.source_at(at);
         let shown = reader.at(source)?.ok_or(MediaError::Damaged(source))?;
         let planes = shown.planes(info.stored).ok_or(MediaError::UnknownCodec)?;
-        renderer.upload(&planes);
+        renderer.upload(&planes)?;
         renderer.draw(&look(output, at), &mut target)?;
         renderer
             .read(&mut target, |pixels| jpeg(&picture(size, 0, pixels)))?

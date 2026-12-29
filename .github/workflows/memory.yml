@@ -53,7 +53,7 @@ jobs:
             }
           }
           "@
-          foreach ($old in "none", "nohw", "slim", "few") {
+          foreach ($old in "none", "few", "none") {
             $env:SAYCUT_OLD = $old
             "=== old: $old"
             $job = Start-Process target/release/saycut.exe "bench bench.mp4" -PassThru -NoNewWindow -RedirectStandardOutput out.txt

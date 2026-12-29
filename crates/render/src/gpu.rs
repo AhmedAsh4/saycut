@@ -68,18 +68,12 @@ impl Gpu {
     pub fn wanted(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
         const TEXTURES: u32 = 16_384;
         let mut limits = adapter.limits();
-        if !std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("limits")) {
-            limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(TEXTURES);
-        }
+        limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(TEXTURES);
         wgpu::DeviceDescriptor {
             label: Some("saycut"),
             required_features: adapter.features() & wgpu::Features::TEXTURE_FORMAT_16BIT_NORM,
             required_limits: limits,
-            memory_hints: if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("hints")) {
-                wgpu::MemoryHints::Performance
-            } else {
-                wgpu::MemoryHints::MemoryUsage
-            },
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }
     }

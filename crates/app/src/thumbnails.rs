@@ -39,6 +39,7 @@ pub fn start(gpu: Gpu, window: RenderState, post: Post) -> Arc<Latest<Wanted>> {
             }
             // A picture that can't be made leaves its place empty. The preview says what is wrong.
             let _ = draw(&job, &inbox, &mut renderer, &window, &post);
+            renderer.rest();
         }
     });
     wanted
@@ -53,14 +54,7 @@ fn draw(
     post: &Post,
 ) -> Result<(), MediaError> {
     let output = small(&job.info, job.size)?;
-    let mut reader = VideoReader::open(
-        &job.info,
-        if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("thumbs")) {
-            Decode::Software
-        } else {
-            Decode::Slim
-        },
-    )?;
+    let mut reader = VideoReader::open(&job.info, Decode::Slim)?;
     for &time in &job.times {
         if inbox.is_waiting() {
             break;
@@ -71,7 +65,7 @@ fn draw(
         let planes = frame
             .planes(job.info.stored)
             .ok_or(MediaError::UnknownCodec)?;
-        renderer.upload(&planes);
+        renderer.upload(&planes)?;
         let canvas = Canvas::new(renderer, window, job.size);
         renderer.show(&look(&output, 0), &canvas.view)?;
         post.send(News::Thumbnail {

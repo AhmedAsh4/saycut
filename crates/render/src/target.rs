@@ -10,6 +10,8 @@ use std::sync::{Arc, OnceLock};
 
 /// Frames the graphics card may work on while the encoder takes earlier ones.
 const IN_FLIGHT: usize = 4;
+/// Frames on their way to the graphics card. Without a limit a slow card gathers them by the hundred megabytes.
+const LOADING: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetKind {
@@ -31,6 +33,8 @@ pub struct Renderer {
     tools: Arc<Tools>,
     look: wgpu::Buffer,
     uploaded: Option<Uploaded>,
+    /// The buffers frames go to the card in, oldest first.
+    loading: VecDeque<Waiting>,
     /// The card says what went wrong on the thread that asked, so a renderer stays where it was made.
     stays: PhantomData<*const ()>,
 }
@@ -39,6 +43,15 @@ struct Part {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     offset: u64,
+    stride: u32,
+}
+
+/// Where a plane is in a buffer.
+struct Rows {
+    offset: u64,
+    /// Bytes of picture in a row. The card wants `stride` of them.
+    wide: usize,
+    high: usize,
     stride: u32,
 }
 
@@ -185,6 +198,7 @@ impl Renderer {
                 mapped_at_creation: false,
             }),
             uploaded: None,
+            loading: VecDeque::new(),
             stays: PhantomData,
             device: device.clone(),
             queue: gpu.queue.clone(),
@@ -197,7 +211,7 @@ impl Renderer {
     }
 
     /// Copies a decoded frame to the graphics card. It stays there until the next one.
-    pub fn upload(&mut self, planes: &Planes<'_>) {
+    pub fn upload(&mut self, planes: &Planes<'_>) -> Result<(), RenderError> {
         let source = Source {
             width: planes.width,
             height: planes.height,
@@ -213,19 +227,99 @@ impl Renderer {
             Some(old) if same(&old) => Uploaded { source, ..old },
             _ => self.allocate(source),
         };
-        for (texture, plane) in uploaded.textures.iter().zip(planes.planes.iter().flatten()) {
-            self.queue.write_texture(
-                texture.as_image_copy(),
-                plane.data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(plane.stride),
-                    rows_per_image: None,
+        let mut bytes = 0;
+        let rows: Vec<Rows> = uploaded
+            .textures
+            .iter()
+            .map(|texture| {
+                let wide = texture.width() * texture.format().block_copy_size(None).unwrap_or(1);
+                let stride = wide.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+                let offset = bytes;
+                bytes += u64::from(stride) * u64::from(texture.height());
+                Rows {
+                    offset,
+                    wide: wide as usize,
+                    high: texture.height() as usize,
+                    stride,
+                }
+            })
+            .collect();
+        let buffer = self.loader(bytes)?;
+        {
+            let mut memory = buffer.get_mapped_range_mut(..).map_err(|e| lost(&e))?;
+            for (rows, plane) in rows.iter().zip(planes.planes.iter().flatten()) {
+                let mut at = rows.offset as usize;
+                for line in plane.data.chunks(plane.stride as usize).take(rows.high) {
+                    let line = line.get(..rows.wide).ok_or_else(|| lost(&"a short row"))?;
+                    memory.slice(at..at + rows.wide).copy_from_slice(line);
+                    at += rows.stride as usize;
+                }
+            }
+        }
+        buffer.unmap();
+        let mut commands = self.device.create_command_encoder(&Default::default());
+        for (texture, rows) in uploaded.textures.iter().zip(&rows) {
+            commands.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: rows.offset,
+                        bytes_per_row: Some(rows.stride),
+                        rows_per_image: None,
+                    },
                 },
+                texture.as_image_copy(),
                 texture.size(),
             );
         }
+        let submission = self.queue.submit([commands.finish()]);
+        let (sender, mapped) = channel();
+        buffer.map_async(wgpu::MapMode::Write, .., move |result| {
+            // The receiver is gone when the video was closed.
+            let _ = sender.send(result);
+        });
+        self.loading.push_back(Waiting {
+            buffer,
+            submission,
+            mapped,
+        });
         self.uploaded = Some(uploaded);
+        Ok(())
+    }
+
+    /// A buffer to write a frame in. Waits for the card when it is behind.
+    fn loader(&mut self, bytes: u64) -> Result<wgpu::Buffer, RenderError> {
+        self.loading.retain(|old| old.buffer.size() == bytes);
+        if self.loading.len() >= LOADING
+            && let Some(oldest) = self.loading.pop_front()
+        {
+            return self.ready(oldest);
+        }
+        Ok(self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("frame"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::MAP_WRITE,
+            mapped_at_creation: true,
+        }))
+    }
+
+    /// Waits until the card is done with a buffer and it can be read or written here.
+    fn ready(&self, waiting: Waiting) -> Result<wgpu::Buffer, RenderError> {
+        self.device
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(waiting.submission),
+                timeout: None,
+            })
+            .map_err(|e| lost(&e))?;
+        self.check()?;
+        let mapped = waiting.mapped.recv().map_err(|e| lost(&e))?;
+        mapped.map_err(|e| lost(&e))?;
+        Ok(waiting.buffer)
+    }
+
+    /// Lets go of the buffers. The uploaded frame stays, and can still be drawn.
+    pub fn rest(&mut self) {
+        self.loading.clear();
     }
 
     fn allocate(&self, source: Source) -> Uploaded {
@@ -427,23 +521,10 @@ impl Renderer {
         target: &mut Target,
         take: impl FnOnce(&[(&[u8], usize)]) -> T,
     ) -> Result<Option<T>, RenderError> {
-        let Some(Waiting {
-            buffer,
-            submission,
-            mapped,
-        }) = target.waiting.pop_front()
-        else {
+        let Some(waiting) = target.waiting.pop_front() else {
             return Ok(None);
         };
-        let lost = |why: &dyn std::fmt::Display| RenderError::Lost(why.to_string());
-        self.device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            })
-            .map_err(|e| lost(&e))?;
-        self.check()?;
-        mapped.recv().map_err(|e| lost(&e))?.map_err(|e| lost(&e))?;
+        let buffer = self.ready(waiting)?;
         let taken = {
             let pixels = buffer.get_mapped_range(..).map_err(|e| lost(&e))?;
             let planes: Vec<(&[u8], usize)> = target
@@ -460,6 +541,10 @@ impl Renderer {
         target.free.push(buffer);
         Ok(Some(taken))
     }
+}
+
+fn lost(why: &dyn std::fmt::Display) -> RenderError {
+    RenderError::Lost(why.to_string())
 }
 
 impl Target {
@@ -482,20 +567,22 @@ mod tests {
                 stride,
             })
         };
-        renderer.upload(&Planes {
-            width: 64,
-            height: 64,
-            layout: crate::Layout::Nv12,
-            colour: crate::Colour {
-                matrix: crate::Matrix::Bt709,
-                full_range: false,
-                light: crate::Light::Sdr,
-                wide: false,
-                chroma_centred: false,
-            },
-            stored: Default::default(),
-            planes: [plane(64), plane(64), None],
-        });
+        renderer
+            .upload(&Planes {
+                width: 64,
+                height: 64,
+                layout: crate::Layout::Nv12,
+                colour: crate::Colour {
+                    matrix: crate::Matrix::Bt709,
+                    full_range: false,
+                    light: crate::Light::Sdr,
+                    wide: false,
+                    chroma_centred: false,
+                },
+                stored: Default::default(),
+                planes: [plane(64), plane(64), None],
+            })
+            .unwrap();
         renderer
     }
 

@@ -432,7 +432,9 @@ fn the_preview_matches_the_export() {
         for i in [0, seen.frames.len() / 3, seen.frames.len() - 1] {
             let at = (seen.frames[i].0 * 1e6).round() as Micros;
             let frame = reader.at(timeline.source_at(at + 500)).unwrap().unwrap();
-            renderer.upload(&frame.planes(out.info.stored).unwrap());
+            renderer
+                .upload(&frame.planes(out.info.stored).unwrap())
+                .unwrap();
             let mut target = renderer.target(TargetKind::Rgba, output.frame.canvas);
             renderer.draw(&look(&output, at), &mut target).unwrap();
             let row = seen.width * 4;

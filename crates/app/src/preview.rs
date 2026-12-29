@@ -147,13 +147,11 @@ impl Worker {
 
     /// Gives back all that isn't needed to keep showing the same frame, whatever edits are made to it.
     fn lighten(&mut self) {
-        if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("rest")) {
-            return;
-        }
         if let Some(film) = &mut self.film {
             film.reader = None;
         }
         self.pool.shrink();
+        self.renderer.rest();
         self.gpu.tidy();
     }
 
@@ -167,13 +165,7 @@ impl Worker {
         };
         let film = Film {
             info: info.clone(),
-            decode: if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("slim")) {
-                Decode::Slim
-            } else if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("nohw")) {
-                Decode::Software
-            } else {
-                Decode::Hardware
-            },
+            decode: Decode::Hardware,
             reader: None,
             playing: None,
             uploaded: None,
@@ -332,8 +324,7 @@ impl Film {
 
 fn upload(renderer: &mut Renderer, info: &Info, frame: &VideoFrame) -> Result<(), MediaError> {
     let planes = frame.planes(info.stored).ok_or(MediaError::UnknownCodec)?;
-    renderer.upload(&planes);
-    Ok(())
+    Ok(renderer.upload(&planes)?)
 }
 
 fn picture(output: &Output, at: Micros, canvas: Arc<Canvas>) -> Picture {
