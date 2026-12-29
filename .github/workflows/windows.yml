@@ -35,7 +35,7 @@ jobs:
         with:
           msystem: UCRT64
           install: make diffutils git
-          pacboy: gcc:p nasm:p pkgconf:p dav1d:p lame:p amf-headers:p ffnvcodec-headers:p libvpl:p zlib:p
+          pacboy: gcc:p nasm:p pkgconf:p dav1d:p lame:p mpg123:p amf-headers:p ffnvcodec-headers:p libvpl:p zlib:p
       - if: steps.cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: |
@@ -70,6 +70,12 @@ jobs:
           curl -fL --retry 3 -o "models/$MODEL" "https://huggingface.co/ahmedashraaff/saycut-270m/resolve/main/$MODEL"
           sha256sum "models/$MODEL"
           curl -fsSL https://huggingface.co/api/models/ahmedashraaff/saycut-270m | head -c 4000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model
+          path: models
+          compression-level: 0
+          retention-days: 5
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -90,4 +96,5 @@ jobs:
           ffmpeg -v error -f lavfi -i testsrc2=s=1920x1080:r=60:d=20 -f lavfi -i sine=d=20 -vf noise=alls=12:allf=t -c:v libx264 -preset veryfast -b:v 12M -g 120 -pix_fmt yuv420p -c:a aac bench.mp4
           target/release/saycut.exe score crates/cli/tests/requests.jsonl | Select-Object -Last 12
           target/release/saycut.exe bench bench.mp4
+          cargo test --locked --release -p saycut-media --lib time_for -- --ignored --nocapture | Select-String again
           Get-ChildItem target/release -File | Where-Object Extension -in .exe, .dll | Sort-Object Length -Descending | Format-Table Length, Name

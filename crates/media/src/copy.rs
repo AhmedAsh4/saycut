@@ -14,9 +14,9 @@ use std::path::Path;
 
 /// Packets read after a keyframe to see whether earlier frames follow it.
 const REORDERED: usize = 8;
-/// Keyframes further apart than this aren't worth looking for.
 /// How much is played on each side of a join to check it.
 const AROUND_JOIN: Micros = 300_000;
+/// Keyframes further apart than this aren't worth looking for.
 const LONGEST_GOP: Micros = 30_000_000;
 
 /// Tells the exporter to encode everything instead.
@@ -323,6 +323,11 @@ pub(crate) fn matching_encoder(info: &Info) -> Result<Option<VideoEncoder>, Medi
     let reorders = unsafe { (*theirs.as_ptr()).video_delay } > 0;
     // Ours never does, so the headers would differ. Starting an encoder to find that out takes 200 ms.
     if reorders {
+        return Ok(None);
+    }
+    // Only a file that came from this encoder through FFmpeg can match, like one Saycut saved. Phones' never do.
+    let maker = input.metadata().get("encoder").map(str::to_owned);
+    if !maker.is_some_and(|maker| maker.starts_with("Lavf")) {
         return Ok(None);
     }
     let encoder = VideoEncoder::open(size, info.fps, Quality::Good)?;

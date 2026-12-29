@@ -2,7 +2,7 @@
 
 use crate::Outcome;
 use saycut_core::{Action, Edits, Effect, Micros, PastEnd, TrimMode};
-use saycut_media::{Decode, Info, Route, VideoReader, export, look, probe};
+use saycut_media::{Decode, Info, Route, VideoReader, export, look, plan, probe};
 use saycut_render::{Gpu, Renderer, TargetKind};
 use std::error::Error;
 use std::io::{BufRead, BufReader, Write};
@@ -12,6 +12,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const SEEKS: i64 = 40;
+const STARTS: usize = 11;
+const HELLO: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"bench","version":"1"}}}"#;
 
 fn row(name: &str, value: String, budget: &str) {
     println!("{name:<34} {value:>22}   {budget}");
@@ -38,6 +40,8 @@ pub fn run(path: &str) -> Outcome {
         info.bytes as f64 / 1_048_576.0,
         keyframes.len()
     );
+    planning(path)?;
+    server()?;
     let started = Instant::now();
     let gpu = Gpu::headless()?;
     row(
@@ -68,6 +72,53 @@ pub fn run(path: &str) -> Outcome {
         )?;
         row("copy", copy, "as fast as the disk");
     }
+    Ok(true)
+}
+
+/// What an agent's `dry_run` waits for, for a cut that isn't on a keyframe.
+fn planning(path: &Path) -> Outcome {
+    let started = Instant::now();
+    let info = probe(path)?;
+    let mut edits = Edits::new(info.source());
+    let cut = Action::Trim {
+        mode: TrimMode::RemoveStart,
+        time: info.duration / 3 + 12_345,
+    };
+    edits.apply(&[cut], PastEnd::Refuse)?;
+    plan(&info, &edits)?;
+    row("dry_run", format!("{:.0} ms", ms(started)), "under 100 ms");
+    Ok(true)
+}
+
+/// From starting `saycut mcp` to its first answer.
+fn server() -> Outcome {
+    let mut times = Vec::new();
+    for _ in 0..STARTS {
+        let started = Instant::now();
+        let mut server = Command::new(std::env::current_exe()?)
+            .args(["mcp", "--allow", "."])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let (Some(mut ask), Some(answer)) = (server.stdin.take(), server.stdout.take()) else {
+            return Err("no way to talk to the server".into());
+        };
+        writeln!(ask, "{HELLO}")?;
+        BufReader::new(answer).read_line(&mut String::new())?;
+        times.push(ms(started));
+        drop(ask);
+        server.wait()?;
+    }
+    times.sort_by(f64::total_cmp);
+    row(
+        "agent server start",
+        format!(
+            "{:.0} ms, worst {:.0} ms",
+            times[times.len() / 2],
+            times[times.len() - 1]
+        ),
+        "under 100 ms",
+    );
     Ok(true)
 }
 

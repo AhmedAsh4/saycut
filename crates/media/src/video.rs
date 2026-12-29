@@ -17,6 +17,8 @@ pub(crate) const AGAIN: ffmpeg::Error = ffmpeg::Error::Other {
 };
 /// Decoded frames we may hold on the graphics card besides the ones the decoder needs.
 const HELD_ON_CARD: i32 = 4;
+/// Frames kept to be filled again. Playing needs a few at a time.
+const SPARES: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decode {
@@ -45,6 +47,7 @@ pub struct VideoReader {
     /// The next frame, already decoded while finding out how long the one before it shows.
     ahead: Option<VideoFrame>,
     scaler: Option<scaling::Context>,
+    spares: Spares,
     /// Frames before this that no other frame is built from don't need decoding.
     wanted: Micros,
     /// The latest frame left out that way.
@@ -80,6 +83,7 @@ impl VideoReader {
             last: None,
             ahead: None,
             scaler: None,
+            spares: Spares::default(),
             wanted: Micros::MIN,
             left_out: Micros::MIN,
         })
@@ -223,9 +227,9 @@ impl VideoReader {
             return Err(MediaError::UnknownCodec);
         }
         if frame.format() == Pixel::D3D11 {
-            let mut copy = frame::Video::empty();
-            // SAFETY: both frames are live. `copy` is empty, so FFmpeg allocates it to fit `frame`, whose
-            // graphics card buffers it holds a reference to. The second call copies times and colour tags.
+            let mut copy = self.spares.like(&frame);
+            // SAFETY: both frames are live. `copy` has room for `frame`, or is empty, and then FFmpeg allocates it
+            // to fit. The second call copies times and colour tags.
             let code = unsafe {
                 match ffi::av_hwframe_transfer_data(copy.as_mut_ptr(), frame.as_ptr(), 0) {
                     0 => ffi::av_frame_copy_props(copy.as_mut_ptr(), frame.as_ptr()),
@@ -406,6 +410,50 @@ pub(crate) fn next_packet(
     }
 }
 
+/// Room for frames, used again once whoever had it is done. Windows hands out memory this big slowly.
+#[derive(Default)]
+struct Spares(Vec<frame::Video>);
+
+impl Spares {
+    /// Room for a frame that is on the graphics card. Empty when its layout isn't one we read.
+    fn like(&mut self, card: &frame::Video) -> frame::Video {
+        // SAFETY: the frame is live, and a frame on the card always says which pool it is from.
+        let format = unsafe {
+            (*card.as_ptr()).hw_frames_ctx.as_ref().map(|pool| {
+                let pool = pool.data.cast::<ffi::AVHWFramesContext>();
+                Pixel::from((*pool).sw_format)
+            })
+        };
+        match format.filter(|format| layout(*format).is_some()) {
+            Some(format) => self.room(format, card.width(), card.height()),
+            None => frame::Video::empty(),
+        }
+    }
+
+    fn room(&mut self, format: Pixel, width: u32, height: u32) -> frame::Video {
+        self.0
+            .retain(|f| (f.format(), f.width(), f.height()) == (format, width, height));
+        // SAFETY: the frame is live. This only asks whether anyone else still holds its memory.
+        let free = |f: &mut frame::Video| unsafe { ffi::av_frame_is_writable(f.as_mut_ptr()) > 0 };
+        let spare = match self.0.iter_mut().position(free) {
+            Some(i) => &self.0[i],
+            None => {
+                let new = frame::Video::new(format, width, height);
+                if self.0.len() == SPARES {
+                    return new;
+                }
+                self.0.push(new);
+                &self.0[self.0.len() - 1]
+            }
+        };
+        let mut shared = frame::Video::empty();
+        // SAFETY: both frames are live and `shared` is empty. They count who holds the memory, so it is freed after
+        // the last one. If this fails `shared` stays empty, and FFmpeg allocates it later.
+        unsafe { ffi::av_frame_ref(shared.as_mut_ptr(), spare.as_ptr()) };
+        shared
+    }
+}
+
 fn decoder_or_unknown(stream: &ffmpeg::Stream<'_>) -> Result<decoder::Video, MediaError> {
     decoder(stream, Decode::Software).map_err(|_| MediaError::UnknownCodec)
 }
@@ -500,5 +548,55 @@ impl VideoFrame {
         (0..self.frame.planes())
             .map(|i| self.frame.data(i).len())
             .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_is_used_again_only_when_nobody_has_it() {
+        let mut spares = Spares::default();
+        let mut room = || spares.room(Pixel::NV12, 640, 360);
+        let first = room();
+        let place = first.data(0).as_ptr();
+        let second = room();
+        assert_ne!(second.data(0).as_ptr(), place);
+        drop(first);
+        assert_eq!(room().data(0).as_ptr(), place);
+        let many: Vec<_> = (0..SPARES * 2).map(|_| room()).collect();
+        let places: std::collections::HashSet<_> =
+            many.iter().map(|f| f.data(0).as_ptr()).collect();
+        assert_eq!(places.len(), many.len());
+        drop((many, second));
+        assert_eq!(spares.0.len(), SPARES);
+        spares.room(Pixel::NV12, 320, 180);
+        assert_eq!(spares.0.len(), 1);
+    }
+
+    /// Prints what using memory again saves for a 4K frame. `--ignored --nocapture` shows it.
+    #[test]
+    #[ignore = "only measures"]
+    fn time_for_memory() {
+        let from = frame::Video::new(Pixel::NV12, 3840, 2160);
+        let mut spares = Spares::default();
+        for again in [false, true, false, true] {
+            let started = std::time::Instant::now();
+            for _ in 0..200 {
+                let mut to = if again {
+                    spares.room(Pixel::NV12, 3840, 2160)
+                } else {
+                    frame::Video::new(Pixel::NV12, 3840, 2160)
+                };
+                for i in 0..2 {
+                    to.data_mut(i).copy_from_slice(from.data(i));
+                }
+            }
+            println!(
+                "again {again}: {:.2} ms a frame",
+                started.elapsed().as_secs_f64() * 5.0
+            );
+        }
     }
 }

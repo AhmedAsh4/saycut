@@ -4,7 +4,7 @@
 #   scripts/ffmpeg.sh <source folder> <where to install>
 #
 # On Windows, run it in the UCRT64 shell of MSYS2 with these packages (each as mingw-w64-ucrt-x86_64-<name>):
-#   gcc nasm pkgconf dav1d lame amf-headers ffnvcodec-headers libvpl
+#   gcc nasm pkgconf dav1d lame mpg123 amf-headers ffnvcodec-headers libvpl
 # and `make` and `diffutils`. Everything outside FFmpeg is linked in, so there are no other DLLs to ship.
 set -euo pipefail
 source=$(cd "$1" && pwd)
@@ -27,7 +27,7 @@ case "$(uname -s)" in
     done
     card+=" --enable-d3d11va --enable-mediafoundation --enable-amf --enable-ffnvcodec --enable-nvenc --enable-libvpl"
     # Our own copy of everything, the compiler's helpers included.
-    card+=" --extra-ldflags=-static --extra-libs=-lstdc++"
+    card+=" --extra-ldflags=-static --extra-libs=-lmpg123 --extra-libs=-lshlwapi --extra-libs=-lstdc++"
     ;;
 esac
 
