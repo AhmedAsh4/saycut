@@ -53,7 +53,14 @@ fn draw(
     post: &Post,
 ) -> Result<(), MediaError> {
     let output = small(&job.info, job.size)?;
-    let mut reader = VideoReader::open(&job.info, Decode::Software)?;
+    let mut reader = VideoReader::open(
+        &job.info,
+        if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("thumbs")) {
+            Decode::Software
+        } else {
+            Decode::Slim
+        },
+    )?;
     for &time in &job.times {
         if inbox.is_waiting() {
             break;

@@ -27,6 +27,8 @@ pub enum Decode {
     /// D3D11VA, then the processor if the card can't.
     Hardware,
     Software,
+    /// The processor, one frame at a time. Every other thread keeps frames of its own, which is wasted on `keyframe`.
+    Slim,
 }
 
 pub struct VideoFrame {
@@ -68,8 +70,12 @@ impl VideoReader {
             match hardware {
                 Some(decoder) => (decoder, Decode::Hardware, stream.time_base()),
                 None => (
-                    decoder_or_unknown(&stream)?,
-                    Decode::Software,
+                    decoder_or_unknown(&stream, decode)?,
+                    if decode == Decode::Slim {
+                        Decode::Slim
+                    } else {
+                        Decode::Software
+                    },
                     stream.time_base(),
                 ),
             }
@@ -326,7 +332,8 @@ impl VideoReader {
     }
 
     fn fall_back(&mut self) -> Result<(), MediaError> {
-        self.decoder = decoder_or_unknown(&stream(&self.input, self.info.video)?)?;
+        self.decoder =
+            decoder_or_unknown(&stream(&self.input, self.info.video)?, Decode::Software)?;
         self.decode = Decode::Software;
         let (sought, last) = (self.sought, self.last);
         self.seek(last.unwrap_or(sought))?;
@@ -462,8 +469,15 @@ impl Spares {
     }
 }
 
-fn decoder_or_unknown(stream: &ffmpeg::Stream<'_>) -> Result<decoder::Video, MediaError> {
-    decoder(stream, Decode::Software).map_err(|_| MediaError::UnknownCodec)
+fn decoder_or_unknown(
+    stream: &ffmpeg::Stream<'_>,
+    decode: Decode,
+) -> Result<decoder::Video, MediaError> {
+    let decode = match decode {
+        Decode::Slim => Decode::Slim,
+        _ => Decode::Software,
+    };
+    decoder(stream, decode).map_err(|_| MediaError::UnknownCodec)
 }
 
 pub(crate) fn decoder(
@@ -473,6 +487,7 @@ pub(crate) fn decoder(
     let mut context = codec::Context::from_parameters(stream.parameters())?;
     match decode {
         Decode::Software => context.set_threading(threading::Config::kind(threading::Type::Frame)),
+        Decode::Slim => context.set_threading(threading::Config::count(1)),
         Decode::Hardware => {
             // SAFETY: `context` isn't open yet, which is when FFmpeg wants these set. It takes over the
             // device reference made here and frees it with itself. On failure nothing was allocated.

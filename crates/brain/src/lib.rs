@@ -30,6 +30,8 @@ const MOST_REQUEST_TOKENS: usize = 256;
 /// Tokens are rarely longer than this. Text beyond it isn't even worth counting.
 const MOST_REQUEST_BYTES: usize = MOST_REQUEST_TOKENS * 16;
 const CONTEXT_TOKENS: u32 = 512;
+/// Read at a time. Room for scoring every one of them is set aside, so 512 costs 50 MB more and saves 2% of the time.
+const READ_TOKENS: u32 = 64;
 
 #[derive(Debug)]
 pub enum BrainError {
@@ -94,6 +96,13 @@ impl Brain {
         let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(CONTEXT_TOKENS))
             .with_n_batch(CONTEXT_TOKENS)
+            .with_n_ubatch(
+                if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("model")) {
+                    512
+                } else {
+                    READ_TOKENS
+                },
+            )
             .with_n_threads(threads)
             .with_n_threads_batch(threads);
         let context = self

@@ -42,6 +42,11 @@ impl Drop for Canvas {
 pub struct Pool(Vec<Arc<Canvas>>);
 
 impl Pool {
+    /// Lets go of the free ones.
+    pub fn shrink(&mut self) {
+        self.0.retain(|canvas| Arc::strong_count(canvas) > 1);
+    }
+
     /// A free canvas, or `None` while all of them are waiting to be shown.
     pub fn free(
         &mut self,

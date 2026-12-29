@@ -98,7 +98,7 @@ fn a_jump_lands_on_the_same_picture_as_playing_there() {
 fn small_pictures_show_the_keyframe_itself() {
     for name in ["phone.mp4", "open.mp4", "odd.webm", "hdr.mp4"] {
         let info = probe(&video(name)).unwrap();
-        let mut quick = VideoReader::open(&info, Decode::Software).unwrap();
+        let mut quick = VideoReader::open(&info, Decode::Slim).unwrap();
         let mut exact = VideoReader::open(&info, Decode::Software).unwrap();
         // Backwards, so that every one needs a real jump after the decoder was told it had reached the end.
         for time in info.keyframes().unwrap().into_iter().rev() {

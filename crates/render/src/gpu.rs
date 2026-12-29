@@ -58,19 +58,36 @@ impl Gpu {
         let adapter = request(false)
             .or_else(|_| request(true))
             .map_err(|_| RenderError::NoGpu)?;
-        let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("saycut"),
-            required_features: Self::features(&adapter),
-            required_limits: adapter.limits(),
-            ..Default::default()
-        }))
-        .map_err(|_| RenderError::NoGpu)?;
+        let (device, queue) = wait(adapter.request_device(&Self::wanted(&adapter)))
+            .map_err(|_| RenderError::NoGpu)?;
         Ok(Self::new(device, queue, adapter.get_info().name))
     }
 
-    /// What the renderer wants from a device: 16-bit textures, for 10-bit video.
-    pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
-        adapter.features() & wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
+    /// What to ask of a device: 16-bit textures, for 10-bit video, and to set aside little memory. The defaults suit
+    /// games: blocks of 64 and 128 MB for each kind of use, and room for a million textures at once.
+    pub fn wanted(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static> {
+        const TEXTURES: u32 = 16_384;
+        let mut limits = adapter.limits();
+        if !std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("limits")) {
+            limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(TEXTURES);
+        }
+        wgpu::DeviceDescriptor {
+            label: Some("saycut"),
+            required_features: adapter.features() & wgpu::Features::TEXTURE_FORMAT_16BIT_NORM,
+            required_limits: limits,
+            memory_hints: if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("hints")) {
+                wgpu::MemoryHints::Performance
+            } else {
+                wgpu::MemoryHints::MemoryUsage
+            },
+            ..Default::default()
+        }
+    }
+
+    /// Really frees what was dropped. Otherwise that waits until something is drawn.
+    pub fn tidy(&self) {
+        // The only way this fails is by timing out, and it doesn't wait.
+        let _ = self.device.poll(wgpu::PollType::Poll);
     }
 }
 

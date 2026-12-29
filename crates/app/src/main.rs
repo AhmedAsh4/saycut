@@ -97,12 +97,7 @@ fn graphics() -> WgpuConfiguration {
         });
         best.cloned().ok_or_else(|| "no graphics card".into())
     }));
-    setup.device_descriptor = Arc::new(|adapter| wgpu::DeviceDescriptor {
-        label: Some("saycut"),
-        required_features: Gpu::features(adapter),
-        required_limits: adapter.limits(),
-        ..Default::default()
-    });
+    setup.device_descriptor = Arc::new(Gpu::wanted);
     WgpuConfiguration {
         wgpu_setup: WgpuSetup::CreateNew(setup),
         ..Default::default()

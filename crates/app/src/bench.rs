@@ -17,7 +17,7 @@ const REQUESTS: [&str; 4] = [
     "mute it",
 ];
 const LONGEST_PLAY: Duration = Duration::from_secs(60);
-const REST: Duration = Duration::from_secs(8);
+const REST: Duration = Duration::from_secs(12);
 
 enum Stage {
     Launch,
@@ -101,6 +101,7 @@ impl Bench {
         }
         ask_starter(&format!("rested\t{name}\t{}", self.frames));
         if let Stage::Rest = self.stage {
+            ask_starter("memory\tleft alone");
             context.send_viewport_cmd(ViewportCommand::Minimized(true));
             self.start_rest(Stage::Minimised);
             context.request_repaint_after(REST);
@@ -159,6 +160,7 @@ impl Bench {
                 let now = SystemTime::now().duration_since(UNIX_EPOCH);
                 let took = now.unwrap_or_default().saturating_sub(self.started);
                 println!("launch\t{:.0}", took.as_secs_f64() * 1000.0);
+                ask_starter("memory\tno video yet");
                 app.open(self.video.clone());
                 Stage::Open
             }

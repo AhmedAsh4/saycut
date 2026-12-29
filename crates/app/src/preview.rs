@@ -16,6 +16,8 @@ use std::time::Duration;
 
 /// Frames drawn ahead of time, plus the one on screen and the one it replaced.
 const CANVASES: usize = 8;
+/// After this long with nothing asked, the decoder and its frames are given back. Opening it again is quick.
+const RESTED: Duration = Duration::from_secs(10);
 /// How long to wait for the window to finish with a canvas.
 const BREATH: Duration = Duration::from_millis(2);
 
@@ -51,6 +53,7 @@ impl Preview {
             let renderer = Renderer::new(&gpu);
             renderer.warm_up();
             let worker = Worker {
+                gpu,
                 renderer,
                 window,
                 room: size,
@@ -94,6 +97,7 @@ struct Film {
 }
 
 struct Worker {
+    gpu: Gpu,
     renderer: Renderer,
     window: RenderState,
     room: Arc<Room>,
@@ -113,7 +117,10 @@ impl Worker {
             let order = if playing {
                 orders.wait_at_most(Duration::ZERO)
             } else {
-                Some(orders.wait())
+                orders.wait_at_most(RESTED).or_else(|| {
+                    self.lighten();
+                    Some(orders.wait())
+                })
             };
             match order {
                 Some((job, Order::Open(path))) => {
@@ -136,6 +143,18 @@ impl Worker {
                 None => self.play_on(orders),
             }
         }
+    }
+
+    /// Gives back all that isn't needed to keep showing the same frame, whatever edits are made to it.
+    fn lighten(&mut self) {
+        if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("rest")) {
+            return;
+        }
+        if let Some(film) = &mut self.film {
+            film.reader = None;
+        }
+        self.pool.shrink();
+        self.gpu.tidy();
     }
 
     fn open(&mut self, path: &std::path::Path) -> Result<(Box<Info>, Picture), MediaError> {
