@@ -28,6 +28,8 @@ pub struct Film {
     /// The playhead, as a moment of the edited video.
     pub at: Micros,
     pub play: Play,
+    /// Playing towards the start.
+    pub back: bool,
     pub picture: Picture,
     /// Frames drawn ahead while playing.
     pub ahead: VecDeque<Picture>,
@@ -63,6 +65,7 @@ impl Film {
             version: 0,
             at: 0,
             play: Play::Paused,
+            back: false,
             picture,
             ahead: VecDeque::new(),
             ended: false,
@@ -83,6 +86,27 @@ impl Film {
         }
     }
 
+    /// What to play. Playing back is playing the reversed video from the same frame.
+    pub fn playing(&self) -> Scene {
+        let mut scene = self.scene();
+        if self.back {
+            scene.timeline.reversed = !scene.timeline.reversed;
+            scene.at = self.way_through(self.at);
+            let output = &mut scene.output;
+            (output.fade_in, output.fade_out) = (output.fade_out, output.fade_in);
+        }
+        scene
+    }
+
+    /// A moment of what is playing as one of the video, or the other way around.
+    fn way_through(&self, at: Micros) -> Micros {
+        if self.back {
+            self.timeline.duration() - at
+        } else {
+            at
+        }
+    }
+
     /// Changes the edits, or nothing at all when the result couldn't be saved. The same frame stays on screen
     /// when it is still in the video, or else the nearest one.
     pub fn change(
@@ -91,6 +115,9 @@ impl Film {
     ) -> Result<(), EditError> {
         let mut edits = self.edits.clone();
         change(&mut edits)?;
+        if edits.list() == self.edits.list() {
+            return Ok(());
+        }
         let (timeline, output) = (edits.timeline(), edits.output(1.0)?);
         let at = timeline.view_at(self.timeline.source_at(self.at));
         self.at = at.min(timeline.duration());
@@ -102,11 +129,13 @@ impl Film {
 
     /// Moves the playhead to `now` and shows the frame for it. Returns whether the end was reached.
     pub fn follow(&mut self, now: Micros) -> bool {
-        self.at = now.clamp(self.at, self.timeline.duration());
+        let duration = self.timeline.duration();
+        let now = now.clamp(self.way_through(self.at), duration);
+        self.at = self.way_through(now);
         let mut due = 0;
         // A frame that only just became due waits for the next refresh when another one is due too. Otherwise a
         // clock and a screen that wobble by a millisecond would skip frames and repeat others.
-        let due_by = |due| self.at - if due > 0 { WOBBLE } else { 0 };
+        let due_by = |due| now - if due > 0 { WOBBLE } else { 0 };
         while self
             .ahead
             .front()
@@ -119,7 +148,7 @@ impl Film {
         }
         self.dropped += usize::saturating_sub(due, 1);
         self.played += due;
-        self.at >= self.timeline.duration()
+        now >= duration
     }
 
     /// The picture that stands for a moment of the original in the filmstrip.

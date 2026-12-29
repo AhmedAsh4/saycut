@@ -4,6 +4,7 @@ mod mcp;
 mod save;
 mod score;
 mod tools;
+mod window;
 mod work;
 
 use std::process::ExitCode;

@@ -1,6 +1,7 @@
 //! What the workers tell the window. Everything slow happens on their side.
 
 use crate::canvas::Canvas;
+use crate::handed::Handed;
 use eframe::egui::Context;
 use saycut_brain::BrainError;
 use saycut_core::{Micros, Understood};
@@ -22,6 +23,8 @@ pub struct Picture {
 pub enum News {
     /// From the file dialog. `None` when it was closed.
     Picked(Option<PathBuf>),
+    /// A video from an agent, with edits to look over.
+    Handed(Handed),
     Font {
         name: String,
         data: Vec<u8>,

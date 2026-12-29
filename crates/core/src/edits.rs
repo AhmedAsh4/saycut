@@ -1,9 +1,10 @@
 //! The edit list. It is the only state; the timeline, chips and output are worked out from it.
 
 use crate::action::{Action, Effect, Fit, Format, Ratio, TrimMode, Turn};
+use crate::chip;
 use crate::error::EditError;
 use crate::output::{Output, Source};
-use crate::time::{Micros, SECOND, clock, length};
+use crate::time::{Micros, SECOND};
 use crate::timeline::{Span, Timeline};
 use std::mem::discriminant;
 
@@ -11,6 +12,8 @@ pub type EditId = u32;
 
 /// Shorter pieces than this are dropped, so a cut never leaves a single flashing frame.
 const SHORTEST: Micros = SECOND / 25;
+/// Moving an end by hand stops this far from the other one.
+const LEAST: Micros = SECOND / 10;
 /// Times are shown to a tenth of a second, so "to the end" may be this far past it.
 const SLACK: Micros = SECOND / 20;
 
@@ -65,6 +68,13 @@ pub struct Chip {
     pub label: String,
     /// Can flip between Keep and Cut.
     pub swappable: bool,
+}
+
+/// An end of what is left of the original, whichever way it plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Start,
+    End,
 }
 
 /// What to do with a time after the end: people get the nearest sensible edit, agents get an error.
@@ -157,6 +167,122 @@ impl Edits {
     pub fn set(&mut self, id: EditId, action: Action, past_end: PastEnd) -> Result<(), EditError> {
         let at = self.position(id)?;
         let kind = resolve(action, &self.before(self.list[at]), past_end)?;
+        self.exchange(at, kind)
+    }
+
+    /// Changes a chip to what someone typed over its label.
+    pub fn reword(&mut self, id: EditId, text: &str) -> Result<(), EditError> {
+        let at = self.position(id)?;
+        let edit = self.list[at];
+        let text = text.trim().to_lowercase();
+        if text == self.label(edit).to_lowercase() {
+            return Ok(());
+        }
+        let kind = chip::reworded(edit.kind, &self.before(edit), &text)?;
+        self.exchange(at, kind)
+    }
+
+    /// Moves an end of the video to a moment of the original, the way its handle in the filmstrip does. The
+    /// chip that put the end where it is changes. Without one, this is a new trim. Cuts in the middle stay.
+    pub fn move_edge(&mut self, edge: Edge, to: Micros) -> Result<(), EditError> {
+        let whole = self.source.duration;
+        // The end is the start of the same video seen in a mirror.
+        let seen = |span: Span| match edge {
+            Edge::Start => span,
+            Edge::End => Span {
+                from: whole - span.to,
+                to: whole - span.from,
+            },
+        };
+        let to = seen(Span { from: to, to }).from;
+        let ends = |timeline: &Timeline| {
+            let spans = || timeline.segments.iter().map(|s| seen(*s));
+            Some((spans().map(|s| s.from).min()?, spans().map(|s| s.to).max()?))
+        };
+        let Some((start, end)) = ends(&self.timeline()) else {
+            return Ok(());
+        };
+        let to = to.min(end - LEAST).max(0);
+        // Every range as (place in the list, request, keep or cut, span), seen from this edge.
+        let ranges = self.list.iter().enumerate().filter_map(|(i, e)| {
+            let EditKind::Range { op, span, .. } = e.kind else {
+                return None;
+            };
+            Some((i, *e, op, seen(span)))
+        });
+        let ranges: Vec<_> = ranges.collect();
+        let first_before = |edit| ends(&self.before(edit)).map_or(0, |ends| ends.0);
+        let at_edge = |edit, span: Span| span.from <= first_before(edit);
+        let mut changed: Vec<(usize, Option<Span>)> = Vec::new();
+        let mut added = None;
+        if to > start {
+            let sets_start = |(_, edit, op, span): &&(usize, Edit, RangeOp, Span)| match op {
+                RangeOp::Keep => span.from == start,
+                RangeOp::Cut => span.to == start && at_edge(*edit, *span),
+            };
+            match ranges.iter().rev().find(sets_start) {
+                Some((i, _, RangeOp::Cut, span)) => changed.push((*i, Some(Span { to, ..*span }))),
+                Some((_, of, RangeOp::Keep, _)) => {
+                    for (i, edit, op, span) in &ranges {
+                        if edit.request == of.request && *op == RangeOp::Keep && span.from < to {
+                            let left = Span { from: to, ..*span };
+                            changed.push((*i, (!left.is_empty()).then_some(left)));
+                        }
+                    }
+                }
+                None => added = Some(Span { from: start, to }),
+            }
+        } else if to < start {
+            for (i, edit, op, span) in &ranges {
+                let of_request = || {
+                    let same = ranges.iter().filter(|r| r.1.request == edit.request);
+                    same.filter(|r| r.2 == RangeOp::Keep)
+                };
+                let left = match op {
+                    RangeOp::Cut if at_edge(*edit, *span) && span.to > to => {
+                        (to > first_before(*edit)).then_some(Span { to, ..*span })
+                    }
+                    RangeOp::Keep
+                        if span.from > to && of_request().all(|r| r.3.from >= span.from) =>
+                    {
+                        let wider = Span { from: to, ..*span };
+                        // A chip that keeps everything says nothing, unless others were asked for with it.
+                        let alone = of_request().count() == 1;
+                        let all = ends(&self.before(*edit))
+                            .is_some_and(|(from, end)| wider.from <= from && wider.to >= end);
+                        (!(alone && all)).then_some(wider)
+                    }
+                    _ => continue,
+                };
+                changed.push((*i, left));
+            }
+        }
+        let mut list = self.list.clone();
+        for (i, left) in &changed {
+            if let (EditKind::Range { span, .. }, Some(left)) = (&mut list[*i].kind, left) {
+                *span = seen(*left);
+            }
+        }
+        let gone = |i: usize| changed.contains(&(i, None));
+        let mut place = 0..;
+        list.retain(|_| place.next().is_none_or(|i| !gone(i)));
+        list.extend(added.map(|span| Edit {
+            id: self.next,
+            request: self.next,
+            kind: EditKind::Range {
+                op: RangeOp::Cut,
+                span: seen(span),
+                trim: true,
+            },
+        }));
+        self.commit(list, false)?;
+        self.next += u32::from(added.is_some());
+        Ok(())
+    }
+
+    /// The same kind of edit with another value.
+    fn exchange(&mut self, at: usize, kind: EditKind) -> Result<(), EditError> {
+        let id = self.list[at].id;
         if discriminant(&kind) != discriminant(&self.list[at].kind) {
             return Err(EditError::NoSuchEdit);
         }
@@ -242,32 +368,10 @@ impl Edits {
         match edit.kind {
             EditKind::Range { op, span, trim } => {
                 let verb = if op == RangeOp::Keep { "Keep" } else { "Cut" };
-                format!("{verb} {}", range_label(&self.before(edit), span, trim))
+                let range = chip::range_label(&self.before(edit), span, trim);
+                format!("{verb} {range}")
             }
-            EditKind::Reframe { ratio, fit, .. } => {
-                let shape = match ratio {
-                    Ratio::Vertical => "Vertical",
-                    Ratio::Widescreen => "Widescreen",
-                    Ratio::Square => "Square",
-                    Ratio::Portrait => "4:5",
-                };
-                format!("{shape}{}", if fit == Fit::Pad { " with bars" } else { "" })
-            }
-            EditKind::Resize { height } => format!("{height}p"),
-            EditKind::Speed { factor } => format!("{factor}x speed"),
-            EditKind::Volume { percent: 0.0 } => "Mute".into(),
-            EditKind::Volume { percent } => format!("Volume {percent}%"),
-            EditKind::Turn(Turn::Left) => "Rotate left".into(),
-            EditKind::Turn(Turn::Right) => "Rotate right".into(),
-            EditKind::Turn(Turn::UpsideDown) => "Upside down".into(),
-            EditKind::Turn(Turn::Mirror) => "Mirror".into(),
-            EditKind::Effect(Effect::BlackAndWhite) => "Black and white".into(),
-            EditKind::Effect(Effect::Reverse) => "Reverse".into(),
-            EditKind::Effect(Effect::FadeIn) => "Fade in".into(),
-            EditKind::Effect(Effect::FadeOut) => "Fade out".into(),
-            EditKind::Compress { mb } => format!("Under {mb} MB"),
-            EditKind::Export(Format::Gif) => "GIF".into(),
-            EditKind::Export(Format::Mp3) => "MP3".into(),
+            kind => chip::label(kind),
         }
     }
 }
@@ -278,21 +382,6 @@ fn step(from: &mut Vec<Vec<Edit>>, list: &mut Vec<Edit>, to: &mut Vec<Vec<Edit>>
     };
     to.push(std::mem::replace(list, previous));
     true
-}
-
-fn range_label(before: &Timeline, span: Span, trim: bool) -> String {
-    let (from, to) = before.view_span(span);
-    // Edges can be off by a rounded microsecond or two after a speed change.
-    let near = |a: Micros, b: Micros| (a - b).abs() < SECOND / 1000;
-    if from >= to {
-        format!("{} to {}", clock(span.from), clock(span.to))
-    } else if trim && near(from, 0) {
-        format!("first {}", length(to))
-    } else if trim && near(to, before.duration()) {
-        format!("last {}", length(to - from))
-    } else {
-        format!("{} to {}", clock(from), clock(to))
-    }
 }
 
 /// Ranges and turns add up, effects are on or off, and anything else replaces the one before it.

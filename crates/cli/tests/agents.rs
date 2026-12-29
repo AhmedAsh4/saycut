@@ -338,6 +338,7 @@ async fn only_shared_folders_can_be_used() {
             ("inspect", json!({"path": path})),
             ("look", json!({"path": path})),
             ("edit", json!({"path": path, "edits": edits})),
+            ("open_in_app", json!({"path": path, "edits": edits})),
         ] {
             let why = bad(&session, tool, arguments).await;
             assert!(why.starts_with("Can't use"), "{tool} {path}: {why}");
@@ -398,6 +399,13 @@ async fn mistakes_come_back_as_one_clear_line() {
             "the video is 0:04 long",
         ),
         ("look", json!({"path": "phone.mp4", "count": 50}), "1 to 12"),
+        // Before any window opens.
+        (
+            "open_in_app",
+            edit(json!([{"action": "trim", "mode": "keep_end", "time": "9s"}])),
+            "the video is 0:04 long",
+        ),
+        ("open_in_app", json!({"path": "broken.mp4"}), "incomplete"),
         (
             "edit",
             json!({"path": "phone.mp4", "request": "write me a poem"}),

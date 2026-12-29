@@ -2,14 +2,15 @@
 
 use crate::app::Saycut;
 use crate::film::Play;
+use crate::hands::{HANDLE, Held, asked_steps, gone, take_arrows};
 use crate::theme::{ACCENT, Icon, Palette, Weight};
 use crate::widgets::{
-    WHOLE, corners, focus_ring, hover, image, line, pill, press, put, short_line,
+    WHOLE, corners, focus_ring, hover, image, line, pill, press, put, say, short_line,
 };
 use crate::window::{ASK, BAR, pixels};
 use eframe::egui::{
-    Align2, CornerRadius, Frame, Galley, Key, Rect, Role, Sense, Stroke, StrokeKind, TextEdit, Ui,
-    Vec2, WidgetInfo, pos2, vec2,
+    Align2, CursorIcon, Frame, Galley, Key, Rect, Sense, Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    WidgetInfo, pos2, vec2,
 };
 use saycut_core::{Chip, Micros, clock};
 use std::sync::Arc;
@@ -18,12 +19,13 @@ const SECOND: Micros = 1_000_000;
 /// Height below the picture with one row of chips, or none.
 const BELOW: f32 = 236.0;
 const STRIP: f32 = 56.0;
-const HANDLE: f32 = 12.0;
 /// Each picture in the filmstrip is about this wide, with a gap after it.
 const PLACE: f32 = 75.0;
 const GAP: f32 = 2.0;
 const CHIP: f32 = 40.0;
 const CHIP_GAP: f32 = 8.0;
+pub const PICTURE: &str = "picture";
+pub const STRIP_ID: &str = "strip";
 const LONGEST_REQUEST: usize = 1000;
 
 /// Where the picture goes, whatever its shape.
@@ -48,6 +50,7 @@ struct Laid {
 
 impl Saycut {
     pub fn editor(&mut self, ui: &mut Ui, space: Rect, palette: Palette) {
+        self.check_keys_up(ui);
         let chips = self.lay_out_chips(ui, space, palette);
         let first = chips.first().map_or(0.0, |chip| chip.rect.top());
         let rows = chips.last().map_or(1, |chip| {
@@ -61,13 +64,13 @@ impl Saycut {
             vec2(space.width() - 220.0, STRIP),
         );
         self.play_button(ui, space, strip, palette);
-        self.filmstrip(ui, strip, palette);
+        self.filmstrip(ui, space, strip, palette);
         self.time(ui, space, strip, palette);
         self.chips(ui, chips, palette);
         self.words(ui, space, palette);
     }
 
-    fn picture_on(&self, ui: &Ui, room: Rect, palette: Palette) {
+    fn picture_on(&mut self, ui: &Ui, room: Rect, palette: Palette) {
         let Some(film) = &self.film else { return };
         let (width, height) = film.picture.shape;
         let shape = vec2(width as f32, height as f32);
@@ -83,9 +86,7 @@ impl Saycut {
         let corner = ((room.center() - size / 2.0).to_vec2() * density).round() / density;
         let rect = Rect::from_min_size(corner.to_pos2(), size);
         image(ui, rect, 14.0, film.picture.canvas.id, WHOLE);
-        let named = ui.interact(rect, ui.scope_id().with("picture"), Sense::hover());
-        named.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Preview"));
-        let _ = palette;
+        self.picture_hand(ui, rect, ui.scope_id().with(PICTURE), palette);
     }
 
     fn play_button(&mut self, ui: &Ui, space: Rect, strip: Rect, palette: Palette) {
@@ -108,22 +109,14 @@ impl Saycut {
         }
     }
 
-    fn filmstrip(&mut self, ui: &Ui, strip: Rect, palette: Palette) {
+    fn filmstrip(&mut self, ui: &Ui, space: Rect, strip: Rect, palette: Palette) {
         let inner = strip.shrink2(vec2(HANDLE, 0.0));
         self.thumbnail_places(ui, strip, inner, palette);
-        self.scrub(ui, strip, inner);
-        let left = Rect::from_min_max(strip.min, pos2(inner.left(), strip.bottom()));
-        let right = Rect::from_min_max(pos2(inner.right(), strip.top()), strip.max);
-        let round = |west, east| CornerRadius {
-            nw: west,
-            sw: west,
-            ne: east,
-            se: east,
-        };
-        for (handle, shape) in [(left, round(10, 0)), (right, round(0, 10))] {
-            ui.painter().rect_filled(handle, shape, palette.ink);
-            let grip = Rect::from_center_size(handle.center(), vec2(2.0, 16.0));
-            ui.painter().rect_filled(grip, corners(1.0), palette.back);
+        self.scrub(ui, strip, inner, palette);
+        self.handles(ui, space, strip, palette);
+        // The end that is held says where it is itself.
+        if self.is_trimming() {
+            return;
         }
         let Some(film) = &self.film else { return };
         let part = film.at as f32 / film.timeline.duration().max(1) as f32;
@@ -138,6 +131,8 @@ impl Saycut {
         let Some(film) = &self.film else { return };
         let count = (strip.width() / PLACE).round().max(1.0);
         let step = (strip.width() + GAP) / count;
+        let whole = self.is_trimming().then(|| film.whole());
+        let timeline = whole.as_ref().unwrap_or(&film.timeline);
         let size = vec2(step - GAP, STRIP);
         let mut times = Vec::new();
         for i in 0..count as usize {
@@ -145,8 +140,8 @@ impl Saycut {
             let place = Rect::from_min_size(corner, size);
             let shown = place.intersect(inner);
             let part = (shown.center().x - inner.left()) / inner.width();
-            let view = (f64::from(part) * film.timeline.duration() as f64) as Micros;
-            let time = film.keyframe(film.timeline.source_at(view));
+            let view = (f64::from(part) * timeline.duration() as f64) as Micros;
+            let time = film.keyframe(timeline.source_at(view));
             times.push(time);
             match film.thumbnails.get(&time) {
                 Some(canvas) => {
@@ -162,13 +157,21 @@ impl Saycut {
                 }
             }
         }
+        // What would go is still there, but pale.
+        let trimmed = film.trimmed(self.moving.as_ref());
+        for (from, to) in trimmed.iter().flat_map(|kept| gone(film, kept)) {
+            let x = |part: f32| inner.left() + inner.width() * part;
+            let pale = palette.back.gamma_multiply(0.72);
+            let gone = Rect::from_x_y_ranges(x(from)..=x(to), strip.y_range());
+            ui.painter().rect_filled(gone, 0.0, pale);
+        }
         // Twice the size on ordinary screens too, because the places change width with the window.
         self.want_thumbnails(times, pixels(size, ui.pixels_per_point().max(2.0)));
     }
 
     /// Clicking or dragging along the strip moves the playhead.
-    fn scrub(&mut self, ui: &Ui, strip: Rect, inner: Rect) {
-        let id = ui.scope_id().with("strip");
+    fn scrub(&mut self, ui: &Ui, strip: Rect, inner: Rect, palette: Palette) {
+        let id = ui.scope_id().with(STRIP_ID);
         let response = ui.interact(strip, id, Sense::click_and_drag());
         let Some(film) = &self.film else { return };
         let (at, duration) = (film.at, film.timeline.duration());
@@ -177,6 +180,13 @@ impl Saycut {
             info.current_text_value = Some(format!("{} of {}", seconds(at), seconds(duration)));
             info
         });
+        focus_ring(ui, &response, strip, 10.0, palette.dim);
+        take_arrows(ui, id);
+        let steps = asked_steps(ui, &response, duration);
+        if steps != 0 {
+            self.seek(at + steps * SECOND);
+        }
+        let Some(film) = &self.film else { return };
         let pressed = response.is_pointer_button_down_on();
         if pressed && film.play != Play::Paused {
             self.pause();
@@ -188,8 +198,8 @@ impl Saycut {
             let part = (mouse.x - inner.left()) / inner.width();
             self.seek((f64::from(part.clamp(0.0, 1.0)) * duration as f64) as Micros);
         }
-        if !pressed && std::mem::take(&mut self.resume) {
-            self.play();
+        if !pressed && self.moving.is_none() {
+            self.resume_playing();
         }
     }
 
@@ -199,7 +209,14 @@ impl Saycut {
         // Rounded, so a video of 13.98 seconds reads as 14, and the end reads as the end.
         let whole = (duration + SECOND / 2) / SECOND * SECOND;
         let at = if film.at >= duration { whole } else { film.at };
-        let text = format!("{} / {}", seconds(at), seconds(whole));
+        let text = match film.trimmed(self.moving.as_ref()) {
+            // What would be left, to a tenth of a second, because that is what a trim is about.
+            Some(kept) => {
+                let whole = film.whole().duration();
+                format!("{} / {}", clock(kept.duration()), seconds(whole))
+            }
+            None => format!("{} / {}", seconds(at), seconds(whole)),
+        };
         let place = Rect::from_min_max(
             pos2(strip.right(), strip.top()),
             pos2(space.right() - 24.0, strip.bottom()),
@@ -217,8 +234,11 @@ impl Saycut {
         let mut rows: Vec<Vec<(Chip, Arc<Galley>, f32)>> = Vec::new();
         let mut used = f32::INFINITY;
         for chip in film.edits.chips() {
-            let label = line(ui, &chip.label, Weight::Medium, 14.0, palette.ink);
-            let width = label.size().x + if chip.swappable { 76.0 } else { 54.0 };
+            let typed = self.rewording.as_ref().filter(|r| r.id == chip.id);
+            let words = typed.map_or(&chip.label, |rewording| &rewording.text);
+            let label = line(ui, words, Weight::Medium, 14.0, palette.ink);
+            let least = if typed.is_some() { 40.0 } else { 0.0 };
+            let width = label.size().x.max(least) + if chip.swappable { 76.0 } else { 54.0 };
             if used + width > most {
                 rows.push(Vec::new());
                 used = 0.0;
@@ -244,7 +264,7 @@ impl Saycut {
         laid
     }
 
-    fn chips(&mut self, ui: &Ui, chips: Vec<Laid>, palette: Palette) {
+    fn chips(&mut self, ui: &mut Ui, chips: Vec<Laid>, palette: Palette) {
         for Laid { chip, label, rect } in chips {
             let round = CHIP / 2.0;
             ui.painter().rect_filled(rect, corners(round), palette.soft);
@@ -263,8 +283,29 @@ impl Saycut {
                 }
                 text += 22.0;
             }
-            let place = Rect::from_min_max(pos2(text, rect.top()), rect.max);
-            put(ui, place, Align2::LEFT_CENTER, label);
+            // The label itself, up to the cross.
+            let place = Rect::from_min_max(
+                pos2(text, rect.top()),
+                pos2(rect.right() - 34.0, rect.bottom()),
+            );
+            if self.rewording.as_ref().is_some_and(|r| r.id == chip.id) {
+                self.reword(ui, place, palette);
+            } else {
+                let name = format!("Change {}", chip.label);
+                let button = press(ui, place, &format!("change {:?}", chip.id), &name, true)
+                    .on_hover_cursor(CursorIcon::Text);
+                focus_ring(
+                    ui,
+                    &button,
+                    place.expand2(vec2(3.0, -7.0)),
+                    8.0,
+                    palette.dim,
+                );
+                put(ui, place, Align2::LEFT_CENTER, label);
+                if button.clicked() {
+                    self.start_rewording(chip.id, &chip.label);
+                }
+            }
             let place = Rect::from_min_max(pos2(rect.right() - 34.0, rect.top()), rect.max);
             let name = format!("Remove {}", chip.label);
             let button = press(ui, place, &format!("remove {:?}", chip.id), &name, true);
@@ -337,6 +378,12 @@ impl Saycut {
             let text = short_line(ui, message, 13.0, palette.dim, space.width() - 48.0);
             let below = Rect::from_min_max(pos2(space.left(), place.bottom()), space.max);
             put(ui, below, Align2::CENTER_CENTER, text);
+            say(ui, below, "message", message, true);
         }
+    }
+
+    fn is_trimming(&self) -> bool {
+        let held = self.moving.as_ref().map(|moving| moving.what);
+        matches!(held, Some(Held::Edge { .. }))
     }
 }

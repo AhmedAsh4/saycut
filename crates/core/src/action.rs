@@ -16,6 +16,9 @@ macro_rules! choices {
         pub enum $name { $(#[serde(rename = $text)] $variant),+ }
 
         impl $name {
+            #[allow(dead_code, reason = "not every list is searched")]
+            pub(crate) const ALL: [Self; [$(Self::$variant),+].len()] = [$(Self::$variant),+];
+
             pub fn as_str(self) -> &'static str {
                 match self { $(Self::$variant => $text),+ }
             }
@@ -133,7 +136,7 @@ pub enum Action {
     Export(Format),
 }
 
-const HEIGHTS: [u32; 4] = [360, 480, 720, 1080];
+pub(crate) const HEIGHTS: [u32; 4] = [360, 480, 720, 1080];
 
 impl TryFrom<&EditSpec> for Action {
     type Error = EditError;
@@ -184,7 +187,7 @@ impl TryFrom<&EditSpec> for Action {
     }
 }
 
-fn within(field: &str, value: f64, low: f64, high: f64) -> Result<f64, EditError> {
+pub(crate) fn within(field: &str, value: f64, low: f64, high: f64) -> Result<f64, EditError> {
     if (low..=high).contains(&value) {
         return Ok(value);
     }

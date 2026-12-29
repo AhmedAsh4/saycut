@@ -285,7 +285,7 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         let call = match Call::read(&request.name, request.arguments) {
             None => {
-                let why = "No such tool. There are inspect, look and edit.";
+                let why = "No such tool. There are inspect, look, edit and open_in_app.";
                 return Err(ErrorData::invalid_params(why, None));
             }
             Some(Err(why)) => Err(Failure::Refused(why)),

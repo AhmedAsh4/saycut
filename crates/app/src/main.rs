@@ -6,11 +6,15 @@ mod bench;
 mod canvas;
 mod editor;
 mod film;
+mod handed;
+mod hands;
 mod latest;
 mod news;
 mod platform;
 mod preview;
 mod sound;
+#[cfg(test)]
+mod tests;
 mod theme;
 mod thinking;
 mod thumbnails;

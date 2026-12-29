@@ -1,9 +1,10 @@
 //! The window: its bar, its edges, the first screen, and the keys that work everywhere.
 
 use crate::app::Saycut;
+use crate::editor::{PICTURE, STRIP_ID};
 use crate::film::Play;
 use crate::theme::{Icon, LIGHT, Palette, Weight, palette};
-use crate::widgets::{corners, focus_ring, hover, line, pill, press, put, short_line};
+use crate::widgets::{corners, focus_ring, hover, line, pill, press, put, say, short_line};
 use eframe::egui::epaint::text::{LayoutJob, TextFormat};
 use eframe::egui::{
     Align2, CursorIcon, Event, Key, Modifiers, Rect, ResizeDirection, Sense, Ui, Vec2,
@@ -64,8 +65,14 @@ impl Saycut {
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save();
         }
-        // While there are words in the box, these belong to the words.
-        if !self.text.is_empty() {
+        if self.moving.is_some() && pressed(Modifiers::NONE, Key::Escape) {
+            self.put_back();
+        }
+        let ask = ui.scope_id().with(ASK);
+        let on = context.memory(|memory| memory.focused());
+        let in_box = on.is_none_or(|id| id == ask);
+        // Keys belong to words that are being typed.
+        if self.rewording.is_some() || (in_box && !self.text.is_empty()) {
             return;
         }
         if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
@@ -75,12 +82,51 @@ impl Saycut {
         } else if pressed(Modifiers::COMMAND, Key::Z) {
             self.undo();
         }
-        let ask = ui.scope_id().with(ASK);
-        let elsewhere = context.memory(|memory| memory.focused().is_some_and(|id| id != ask));
-        if !elsewhere && pressed(Modifiers::NONE, Key::Space) {
-            let typed = |event: &Event| matches!(event, Event::Text(text) if text == " ");
-            context.input_mut(|input| input.events.retain(|event| !typed(event)));
-            self.play_or_pause();
+        let named = |name| on == Some(ui.scope_id().with(name));
+        let on_handle = named("start") || named("end");
+        let on_video = named(PICTURE) || named(STRIP_ID);
+        // Anywhere else, Space presses the button and the arrows go to the next one.
+        if in_box || on_video || on_handle {
+            let untyped = || {
+                let typed = |event: &Event| matches!(event, Event::Text(_));
+                context.input_mut(|input| input.events.retain(|event| !typed(event)));
+            };
+            if pressed(Modifiers::NONE, Key::Space) {
+                untyped();
+                self.play_or_pause();
+            }
+            // Letters are for typing until the video is what was chosen.
+            if on_video {
+                if pressed(Modifiers::NONE, Key::J) {
+                    untyped();
+                    self.play(true);
+                }
+                if pressed(Modifiers::NONE, Key::K) {
+                    untyped();
+                    self.pause();
+                }
+                if pressed(Modifiers::NONE, Key::L) {
+                    untyped();
+                    self.play(false);
+                }
+            }
+            let alt = context.input(|input| input.modifiers.alt);
+            if !on_handle && !alt {
+                let count =
+                    |key| context.input_mut(|i| i.count_and_consume_key(Modifiers::NONE, key));
+                let steps = count(Key::ArrowRight) as i64 - count(Key::ArrowLeft) as i64;
+                if steps != 0 {
+                    self.step(steps);
+                }
+            }
+        }
+        // Typing works from anywhere.
+        let typed = |event: &Event| match event {
+            Event::Text(text) | Event::Paste(text) => !text.trim().is_empty(),
+            _ => false,
+        };
+        if !in_box && context.input(|input| input.events.iter().any(typed)) {
+            context.memory_mut(|memory| memory.request_focus(ask));
         }
     }
 
@@ -163,6 +209,7 @@ impl Saycut {
         let space = bar.shrink2(vec2(280.0, 8.0));
         let Some(saved) = &film.saved else {
             let name = short_line(ui, &film.name, 14.0, palette.dim, space.width());
+            say(ui, space, "name", &film.name, false);
             return put(ui, space, Align2::CENTER_CENTER, name);
         };
         let text = format!("Saved as {}", crate::film::shown_name(saved));
@@ -244,6 +291,7 @@ impl Saycut {
             let below =
                 Rect::from_center_size(open.center() + vec2(0.0, 56.0), vec2(area.width(), 24.0));
             put(ui, below, Align2::CENTER_CENTER, text);
+            say(ui, below, "message", message, true);
         }
     }
 
@@ -275,7 +323,8 @@ fn drop_area(space: Rect) -> Rect {
 }
 
 fn drag_window(ui: &Ui, bar: Rect) {
-    let grip = ui.interact(bar, ui.scope_id().with("bar"), Sense::click_and_drag());
+    // Not `click_and_drag`, which would also stop the Tab key here.
+    let grip = ui.interact(bar, ui.scope_id().with("bar"), Sense::CLICK | Sense::DRAG);
     if grip.double_clicked() {
         let maximised = ui.input(|input| input.viewport().maximized.unwrap_or(false));
         ui.ctx()

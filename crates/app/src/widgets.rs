@@ -25,6 +25,17 @@ pub fn press(ui: &Ui, rect: Rect, id: &str, name: &str, enabled: bool) -> Respon
     response
 }
 
+/// Words that are only painted, for people who can't see them. `news` is read out when it changes.
+pub fn say(ui: &Ui, rect: Rect, id: &str, text: &str, news: bool) {
+    let response = ui.interact(rect, ui.scope_id().with(id), Sense::empty());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    if news {
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_live(eframe::egui::accesskit::Live::Polite);
+        });
+    }
+}
+
 /// Shows where the keyboard is.
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32, colour: Color32) {
     if response.has_focus() {

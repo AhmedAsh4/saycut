@@ -20,7 +20,7 @@ pub fn parse_time(text: &str) -> Option<Micros> {
 }
 
 /// Digits with at most one dot. `f64::from_str` alone would also take "inf", "1e9" and "-1".
-fn number(text: &str) -> Option<f64> {
+pub(crate) fn number(text: &str) -> Option<f64> {
     if text.chars().any(|c| !c.is_ascii_digit() && c != '.') {
         return None;
     }

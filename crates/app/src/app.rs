@@ -2,6 +2,8 @@
 
 use crate::bench::Bench;
 use crate::film::{Film, Play, shown_name};
+use crate::handed::{self, Handed};
+use crate::hands::{Moving, Rewording};
 use crate::latest::Latest;
 use crate::news::{News, Post};
 use crate::preview::Preview;
@@ -24,6 +26,7 @@ const VIDEOS: [&str; 18] = [
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "m2ts", "ts", "mpg", "mpeg", "wmv", "flv",
     "3gp", "ogv", "mxf", "asf", "gif",
 ];
+const SECOND: f64 = 1_000_000.0;
 const BYTES_PER_MB: f64 = 1_048_576.0;
 
 pub struct Saycut {
@@ -47,8 +50,12 @@ pub struct Saycut {
     pub icons: Icons,
     fonts: Vec<(String, Arc<FontData>)>,
     fonts_asked: Vec<PathBuf>,
-    /// Playing stopped only while the playhead is being dragged.
+    /// Playing stopped only while something is being dragged.
     pub resume: bool,
+    pub moving: Option<Moving>,
+    pub rewording: Option<Rewording>,
+    /// Edits to make once this video opens, from the agent that sent it.
+    handed: Option<(u64, Handed)>,
     /// Requests the model hasn't answered yet.
     asked: usize,
     /// The newest order the preview is done with: its picture is on screen, or there is a message why not.
@@ -118,12 +125,17 @@ impl Saycut {
             fonts: Vec::new(),
             fonts_asked: Vec::new(),
             resume: false,
+            moving: None,
+            rewording: None,
+            handed: None,
             asked: 0,
             answered: 0,
             bench: Bench::from_environment(&video),
         };
         if let Some(video) = video.filter(|_| app.bench.is_none()) {
             app.open(video);
+        } else if handed::is_expected() {
+            handed::listen(app.post.clone());
         }
         Ok(app)
     }
@@ -163,6 +175,10 @@ impl Saycut {
                     if let Some(path) = path {
                         self.open(path);
                     }
+                }
+                News::Handed(handed) => {
+                    self.open(handed.path.clone());
+                    self.handed = Some((self.job, handed));
                 }
                 News::Opened { job, opened } => self.opened(context, job, opened),
                 News::Picture { job, picture } if job == self.job => self.picture(picture),
@@ -221,16 +237,30 @@ impl Saycut {
         } else if opened.is_err() {
             return;
         }
+        // An older one was overtaken, and dropping it says so.
+        let handed = self.handed.take_if(|handed| handed.0 <= job);
+        let handed = handed.filter(|handed| handed.0 == job);
         // A video that opened is the one the preview now has, even when another is already on its way.
-        let film = opened.and_then(|(info, picture)| Ok(Film::new(job, *info, picture)?));
+        let film = opened.and_then(|(info, picture)| {
+            let mut film = Film::new(job, *info, picture)?;
+            if let Some((_, handed)) = &handed {
+                film.change(|edits| edits.apply(&handed.edits, PastEnd::Refuse))?;
+            }
+            Ok(film)
+        });
+        if let Some((_, handed)) = handed {
+            handed.answer(film.as_ref().err().map(ToString::to_string));
+        }
         match film {
             Ok(film) => {
+                let edited = film.version > 0;
+                (self.moving, self.rewording, self.resume) = (None, None, false);
                 self.need_fonts(&film.name);
                 context
                     .send_viewport_cmd(ViewportCommand::Title(format!("{} - Saycut", film.name)));
                 self.film = Some(film);
                 self.answered = job;
-                if self.job != job {
+                if self.job != job || edited {
                     self.refresh();
                 }
             }
@@ -267,11 +297,15 @@ impl Saycut {
         film.ahead.clear();
         film.ended = false;
         if film.play == Play::Paused {
-            return self.preview.show(job, film.scene());
+            let scene = match &self.moving {
+                Some(moving) => film.held(moving.what),
+                None => film.scene(),
+            };
+            return self.preview.show(job, scene);
         }
         film.play = Play::Starting;
-        self.sound.prepare(job, &film.info, film.scene());
-        self.preview.play(job, film.scene());
+        self.sound.prepare(job, &film.info, film.playing());
+        self.preview.play(job, film.playing());
     }
 
     pub fn pause(&mut self) {
@@ -284,20 +318,31 @@ impl Saycut {
         }
     }
 
-    pub fn play(&mut self) {
+    /// Forwards, or `back` towards the start.
+    pub fn play(&mut self, back: bool) {
         if let Some(film) = &mut self.film {
-            if film.at >= film.timeline.duration() {
+            let duration = film.timeline.duration();
+            if film.at >= duration && !back {
                 film.at = 0;
+            } else if film.at <= 0 && back {
+                film.at = duration;
             }
-            film.play = Play::Starting;
+            (film.play, film.back) = (Play::Starting, back);
             self.refresh();
         }
     }
 
     pub fn play_or_pause(&mut self) {
         match self.film.as_ref().map(|film| film.play) {
-            Some(Play::Paused) => self.play(),
+            Some(Play::Paused) => self.play(false),
             _ => self.pause(),
+        }
+    }
+
+    /// Goes on in the same direction after a drag.
+    pub fn resume_playing(&mut self) {
+        if std::mem::take(&mut self.resume) {
+            self.play(self.film.as_ref().is_some_and(|film| film.back));
         }
     }
 
@@ -309,6 +354,17 @@ impl Saycut {
                 self.refresh();
             }
         }
+    }
+
+    /// Goes a number of frames on, or back when it is negative.
+    pub fn step(&mut self, frames: Micros) {
+        self.pause();
+        let Some(film) = &self.film else { return };
+        let long = SECOND / film.info.fps.max(1.0) / film.timeline.factor;
+        let at = film.at.min(film.timeline.duration() - 1);
+        // To the middle of a frame, so that rounding never lands on the one beside it.
+        let frame = (at as f64 / long).floor() as Micros + frames;
+        self.seek(((frame as f64 + 0.5) * long) as Micros);
     }
 
     /// Keeps picture, playhead and sound together while playing.

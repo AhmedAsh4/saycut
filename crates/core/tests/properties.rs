@@ -56,8 +56,49 @@ fn spans(edits: &Edits) -> Vec<(EditId, Span)> {
         .collect()
 }
 
+/// `SAYCUT_CASES=100000` looks harder.
+fn cases() -> u32 {
+    let asked = std::env::var("SAYCUT_CASES").ok();
+    asked.and_then(|n| n.parse().ok()).unwrap_or(2000)
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 2000, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: cases(), failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Moving a handle changes only what is beyond it.
+    #[test]
+    fn a_handle_moves_only_its_own_end(
+        asks in prop::collection::vec(prop::collection::vec(action(), 1..4), 0..6),
+        end in any::<bool>(), to in 0..LENGTH,
+    ) {
+        let mut edits = Edits::new(Source { duration: LENGTH, width: 1920, height: 1080, audio: true });
+        for ask in asks {
+            let _ = edits.apply(&ask, PastEnd::Clamp);
+        }
+        let before = edits.timeline();
+        let (from, until) = (before.segments[0].from, before.segments[before.segments.len() - 1].to);
+        let edge = if end { Edge::End } else { Edge::Start };
+        if edits.move_edge(edge, to).is_err() {
+            prop_assert_eq!(edits.timeline(), before);
+            return Ok(());
+        }
+        let after = edits.timeline();
+        let kept = |t: &Timeline, at: Micros| t.segments.iter().any(|s| (s.from..s.to).contains(&at));
+        for i in 0..600 {
+            let at = i * LENGTH / 600 + 50_000;
+            // Pieces shorter than a frame are dropped, and an end sits at most that far from where it was put.
+            let near = |edge: Micros| (at - edge).abs() < 150_000;
+            if near(to) || near(from) || near(until) {
+                continue;
+            }
+            let beyond = if end { at > to } else { at < to };
+            if beyond {
+                prop_assert!(!kept(&after, at) || to.clamp(from, until) != to, "{at} is beyond {to}");
+            } else if (from..until).contains(&at) {
+                prop_assert_eq!(kept(&after, at), kept(&before, at), "{} inside, to {}", at, to);
+            }
+        }
+    }
 
     #[test]
     fn the_edit_list_stays_sound(steps in prop::collection::vec(step(), 1..12), moment in 0..LENGTH) {

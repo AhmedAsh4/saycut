@@ -3068,6 +3068,8 @@ dependencies = [
  "saycut-core",
  "saycut-media",
  "saycut-render",
+ "serde",
+ "serde_json",
  "unicode-bidi",
  "winresource",
 ]

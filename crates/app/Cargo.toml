@@ -18,6 +18,8 @@ saycut-brain = { path = "../brain" }
 saycut-core.workspace = true
 saycut-media = { path = "../media" }
 saycut-render = { path = "../render" }
+serde.workspace = true
+serde_json.workspace = true
 unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data"] }
 
 [build-dependencies]

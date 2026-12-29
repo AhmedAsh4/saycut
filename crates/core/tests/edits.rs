@@ -419,3 +419,118 @@ fn fades_go_from_nothing_to_all_and_back() {
     assert_eq!(output.fade(output.duration - output.fade_out / 2), 0.5);
     assert_eq!(output.fade(output.duration), 0.0);
 }
+
+#[test]
+fn a_handle_changes_the_chip_that_put_the_end_there() {
+    let state = |v: &Edits| (labels(v).join(", "), seconds(v));
+    let is = |label: &str, kept: &[(f64, f64)]| (label.to_string(), kept.to_vec());
+    let mut v = video(60);
+    v.move_edge(Edge::Start, 5 * S).unwrap();
+    assert_eq!(state(&v), is("Cut first 5s", &[(5.0, 60.0)]));
+    v.move_edge(Edge::Start, 8 * S).unwrap();
+    assert_eq!(state(&v), is("Cut first 8s", &[(8.0, 60.0)]));
+    v.move_edge(Edge::End, 50 * S).unwrap();
+    assert_eq!(state(&v), is("Cut first 8s, Cut last 10s", &[(8.0, 50.0)]));
+    // All the way back is no edit at all.
+    v.move_edge(Edge::Start, 0).unwrap();
+    assert_eq!(state(&v), is("Cut last 10s", &[(0.0, 50.0)]));
+    v.undo();
+    assert_eq!(seconds(&v), [(8.0, 50.0)]);
+
+    let mut v = video(60);
+    ask(&mut v, &[keep("0:04", "0:18")]);
+    v.move_edge(Edge::Start, 2 * S).unwrap();
+    v.move_edge(Edge::End, 16 * S).unwrap();
+    assert_eq!(state(&v), is("Keep 0:02 to 0:16", &[(2.0, 16.0)]));
+    v.move_edge(Edge::Start, 0).unwrap();
+    v.move_edge(Edge::End, 60 * S).unwrap();
+    assert_eq!(state(&v), is("", &[(0.0, 60.0)]));
+}
+
+#[test]
+fn a_handle_leaves_cuts_in_the_middle_alone() {
+    let mut v = video(60);
+    ask(&mut v, &[cut("0:02", "0:04")]);
+    ask(&mut v, &[trim("remove_start", "8s")]);
+    assert_eq!(seconds(&v), [(10.0, 60.0)]);
+    v.move_edge(Edge::Start, S).unwrap();
+    assert_eq!(seconds(&v), [(1.0, 2.0), (4.0, 60.0)]);
+    // The handles can't meet or cross.
+    v.move_edge(Edge::End, 0).unwrap();
+    assert_eq!(seconds(&v), [(1.0, 1.1)]);
+}
+
+#[test]
+fn a_handle_works_on_faster_and_backwards_video() {
+    let mut v = video(60);
+    ask(&mut v, &[Action::Speed { factor: 2.0 }, REVERSE]);
+    // Backwards, the end of the original is what is seen first.
+    v.move_edge(Edge::End, 50 * S).unwrap();
+    assert_eq!(seconds(&v), [(0.0, 50.0)]);
+    assert_eq!(labels(&v)[2], "Cut first 5s");
+}
+
+#[test]
+fn typing_over_a_chip_changes_it() {
+    let mut v = video(60);
+    ask(&mut v, &[keep("0:04.04", "0:18"), VERTICAL]);
+    ask(&mut v, &[Action::Speed { factor: 1.5 }]);
+    let ids: Vec<EditId> = v.chips().iter().map(|c| c.id).collect();
+    let mut type_over = |chip: usize, text: &str| {
+        let result = v.reword(ids[chip], text).map_err(|why| why.to_string());
+        result.map(|()| (labels(&v)[chip].clone(), seconds(&v)))
+    };
+    // The start reads the same, so it stays exact.
+    let changed = type_over(0, "Keep 0:04 to 0:20").unwrap();
+    assert_eq!(changed, ("Keep 0:04 to 0:20".into(), vec![(4.04, 20.0)]));
+    for (chip, text, label) in [
+        (0, "last 10s", "Keep last 10s"),
+        (0, "cut first 5s", "Cut first 5s"),
+        (0, "0:10 to end", "Cut 0:10 to 1:00"),
+        (1, "square", "Square"),
+        (1, "16:9 with bars", "Widescreen with bars"),
+        (2, "2", "2x speed"),
+        (2, "0.5x", "0.5x speed"),
+    ] {
+        assert_eq!(type_over(chip, text).unwrap().0, label, "{text}");
+    }
+    for (chip, text, why) in [
+        (0, "soon", "Try a range like"),
+        (0, "0:20 to 0:10", "Try a range like"),
+        (0, "2:00 to 3:00", "the video is 1:00 long"),
+        (0, "cut 0:00 to 1:00", "Nothing would be left"),
+        (1, "round", "Shapes are"),
+        (2, "50", "from 0.1x to 10x"),
+        (2, "-1", "from 0.1x to 10x"),
+        (2, "", "from 0.1x to 10x"),
+    ] {
+        let error = type_over(chip, text).unwrap_err();
+        assert!(error.contains(why), "{text}: {error}");
+    }
+}
+
+#[test]
+fn every_label_can_be_typed_back() {
+    let all = [
+        action(r#"{"action":"volume","percent":0}"#),
+        action(r#"{"action":"compress","mb":8}"#),
+        action(r#"{"action":"resize","height":720}"#),
+        Action::Turn(Turn::UpsideDown),
+        Action::Effect(Effect::BlackAndWhite),
+        Action::Export(Format::Mp3),
+        trim("keep_start", "12s"),
+    ];
+    for action in all {
+        let mut v = video(60);
+        ask(&mut v, &[Action::Speed { factor: 3.0 }]);
+        ask(&mut v, &[action]);
+        let (chip, before) = (v.chips()[1].clone(), v.list().to_vec());
+        v.reword(chip.id, &format!(" {} ", chip.label.to_uppercase()))
+            .unwrap();
+        assert_eq!(v.list(), before);
+    }
+    let mut v = video(60);
+    ask(&mut v, &[action(r#"{"action":"volume","percent":0}"#)]);
+    v.reword(v.chips()[0].id, "40").unwrap();
+    assert_eq!(labels(&v), ["Volume 40%"]);
+}

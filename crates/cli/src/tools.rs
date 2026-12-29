@@ -1,6 +1,7 @@
 //! What agents can ask for. Descriptions and schemas are sent with every conversation, so they stay short.
 
 use crate::folders::Folders;
+use crate::window;
 use crate::work::{Ask, Failure, Job, Model, edited, megabytes, open, run as work, seconds};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -54,6 +55,15 @@ struct Edit {
     dry_run: Option<bool>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OpenInApp {
+    path: String,
+    /// As in `edit`
+    #[schemars(with = "Option<Vec<JsonObject>>")]
+    edits: Option<Vec<Value>>,
+}
+
 /// A call whose arguments have the right shape.
 pub struct Call(Kind);
 
@@ -61,6 +71,7 @@ enum Kind {
     Inspect(Inspect),
     Look(Look),
     Edit(Edit),
+    OpenInApp(OpenInApp),
 }
 
 pub fn list() -> Vec<Tool> {
@@ -85,6 +96,13 @@ pub fn list() -> Vec<Tool> {
              input, even after a cut. Cuts on keyframes keep the original quality. Files are never overwritten: \
              a taken name gets a number, so use the returned `output`.",
             schema::<Edit>(),
+            ToolAnnotations::new().destructive(false),
+        ),
+        tool(
+            "open_in_app",
+            "Show a video to the user in the Saycut window, with edits made, so they can adjust and save it. \
+             Saves nothing.",
+            schema::<OpenInApp>(),
             ToolAnnotations::new().destructive(false),
         ),
     ]
@@ -137,6 +155,7 @@ impl Call {
             "inspect" => read(given).map(Kind::Inspect),
             "look" => read(given).map(Kind::Look),
             "edit" => read(given).map(Kind::Edit),
+            "open_in_app" => read(given).map(Kind::OpenInApp),
             _ => return None,
         })
         .map(|kind| kind.map(Self))
@@ -145,7 +164,7 @@ impl Call {
     /// Long work that needs the graphics card, the disk or the processor to itself. The rest answers at once.
     pub fn is_heavy(&self) -> bool {
         match &self.0 {
-            Kind::Inspect(_) => false,
+            Kind::Inspect(_) | Kind::OpenInApp(_) => false,
             Kind::Look(_) => true,
             Kind::Edit(edit) => edit.dry_run != Some(true) || edit.request.is_some(),
         }
@@ -162,6 +181,7 @@ impl Call {
             Kind::Inspect(call) => inspect(&call, folders),
             Kind::Look(call) => look(call, folders, cancel),
             Kind::Edit(call) => edit(call, folders, model, cancel, progress),
+            Kind::OpenInApp(call) => open_in_app(call, folders, cancel),
         }
     }
 }
@@ -377,6 +397,19 @@ fn edit(
     Ok(vec![text(&work(&job, model, cancel, progress)?)?])
 }
 
+fn open_in_app(
+    call: OpenInApp,
+    folders: &Folders,
+    cancel: &AtomicBool,
+) -> Result<Vec<ContentBlock>, Failure> {
+    let input = folders.input(&call.path).map_err(Failure::Refused)?;
+    let specs = specs(call.edits.unwrap_or_default())?;
+    // Mistakes are found here, where the agent hears about them, and not in front of the user.
+    edited(&open(&input)?, &specs)?;
+    window::show(&input, &specs, cancel)?;
+    Ok(vec![ContentBlock::text("It's open in Saycut.")])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,8 +421,7 @@ mod tests {
         // No tokenizer for every model exists here. JSON takes about 3.5 characters for each token.
         let tokens = text.len() * 2 / 7;
         println!("{} characters, about {tokens} tokens\n{text}", text.len());
-        // `open_in_app` still has to fit under 1,500.
-        assert!(tokens < 1350, "{tokens}");
+        assert!(tokens < 1500, "{tokens}");
         assert!(!text.contains("null"), "{text}");
     }
 

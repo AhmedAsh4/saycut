@@ -148,12 +148,10 @@ fn save(info: &Info, gpu: &Gpu, decode: Decode, action: Action) -> Result<String
 
 /// The window itself: it drives itself through the same steps a person would and prints one line for each.
 fn app(video: &Path) -> Result<(), Box<dyn Error>> {
-    let program = std::env::current_exe()?
-        .with_file_name(format!("saycut-app{}", std::env::consts::EXE_SUFFIX));
-    if !program.is_file() {
+    let Some(program) = crate::window::program() else {
         println!("The app isn't next to this program, so it isn't measured.");
         return Ok(());
-    }
+    };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
     let mut window = Command::new(program)
         .arg(video)

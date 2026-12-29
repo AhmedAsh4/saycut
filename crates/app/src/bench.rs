@@ -199,7 +199,7 @@ impl Bench {
                 } else {
                     self.report("seek");
                     app.seek(0);
-                    app.play();
+                    app.play(false);
                     Stage::Play
                 }
             }
