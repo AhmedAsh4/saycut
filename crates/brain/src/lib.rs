@@ -15,6 +15,7 @@ use saycut_core::{Understood, parse_time, understand};
 use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// The same model, stored smaller or bigger. All three score 95 of 101, and the first is the one to suggest.
 pub const MODEL_FILES: [&str; 3] = [
@@ -118,6 +119,9 @@ pub fn default_threads() -> usize {
 
 /// Finds the build of the maths code that suits this processor.
 fn load_processor_code() -> Result<(), BrainError> {
+    // llama.cpp keeps these in one list without a lock of its own, and two loads at once corrupt it.
+    static LOADING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = LOADING.lock().unwrap_or_else(|e| e.into_inner());
     let beside = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf));
