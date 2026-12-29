@@ -16,7 +16,12 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-pub const MODEL_FILE: &str = "saycut-270m-Q4_K_M.gguf";
+/// The same model, stored smaller or bigger. All three score 95 of 101, and the first is the one to suggest.
+pub const MODEL_FILES: [&str; 3] = [
+    "saycut-270m-Q4_K_M.gguf",
+    "saycut-270m-Q8_0.gguf",
+    "saycut-270m-F16.gguf",
+];
 const GRAMMAR: &str = include_str!("calls.gbnf");
 const BEFORE: &str = "<bos><start_of_turn>user\n";
 const AFTER: &str = "<end_of_turn>\n<start_of_turn>model\n";
@@ -38,7 +43,11 @@ pub enum BrainError {
 impl fmt::Display for BrainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingModel => write!(f, "The model file is missing: {MODEL_FILE}."),
+            Self::MissingModel => write!(
+                f,
+                "The model is missing. Run the installer, or put {} next to Saycut.",
+                MODEL_FILES[0]
+            ),
             Self::TooLong => f.write_str("That's too long. Ask for a few edits at a time."),
             Self::LongTime => f.write_str("Write times past an hour as minutes, like 62:03."),
             Self::Failed(why) => write!(f, "The model failed: {why}."),
@@ -52,14 +61,13 @@ fn failed(error: impl fmt::Display) -> BrainError {
     BrainError::Failed(error.to_string())
 }
 
-/// The model file next to the program, or in the `models` folder of a source checkout.
+/// Any version of the model next to the program, or in the `models` folder of a source checkout.
 pub fn find_model() -> Option<PathBuf> {
     let program = std::env::current_exe().ok()?;
-    let beside = program.parent()?.join(MODEL_FILE);
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../models")
-        .join(MODEL_FILE);
-    [beside, checkout].into_iter().find(|p| p.is_file())
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../models");
+    let folders = [program.parent()?.to_path_buf(), checkout];
+    let find = |folder: &PathBuf| MODEL_FILES.map(|name| folder.join(name));
+    folders.iter().flat_map(find).find(|path| path.is_file())
 }
 
 /// The loaded model. The file is memory-mapped, so the system can drop and reload its pages.

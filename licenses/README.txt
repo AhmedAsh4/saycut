@@ -26,7 +26,9 @@ FFmpeg (avcodec, avfilter, avformat, avutil, swresample and swscale .dll)
 llama.cpp (llama and ggml .dll)
   MIT. See Rust-and-llama.cpp-notices.txt.
 
-The language model (saycut-270m-Q4_K_M.gguf)
+The language model (saycut-270m-*.gguf)
+  Not in this download: the installer gets the version you choose from
+  huggingface.co/ahmedashraaff/saycut-270m.
   Gemma is provided under and subject to the Gemma Terms of Use found at
   ai.google.dev/gemma/terms. See Gemma-NOTICE.txt, Gemma-Terms-of-Use.txt
   and Gemma-Prohibited-Use-Policy.txt.

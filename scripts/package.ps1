@@ -1,5 +1,6 @@
 # Puts everything Saycut needs into dist/Saycut, checks that nothing is missing, then makes the zip and the installer.
-# Needs `cargo build --release`, vendor/ffmpeg and the model in models/. The installer needs Inno Setup 6.
+# The model isn't in either: the installer asks which one to download.
+# Needs `cargo build --release` and vendor/ffmpeg. The installer needs Inno Setup 6.
 #Requires -Version 7
 $ErrorActionPreference = "Stop"
 Set-Location "$PSScriptRoot/.."
@@ -12,7 +13,6 @@ $notices = New-Item -ItemType Directory "$to/licenses"
 Copy-Item target/release/saycut.exe, target/release/saycut-app.exe $to
 Copy-Item vendor/ffmpeg/bin/*.dll $to
 Copy-Item target/release/llama.dll, target/release/ggml*.dll $to
-Copy-Item models/saycut-270m-Q4_K_M.gguf $to
 
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
 $runtimes = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/*/*.dll"
