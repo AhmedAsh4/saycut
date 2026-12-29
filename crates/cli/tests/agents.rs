@@ -522,8 +522,8 @@ async fn estimates_are_near_the_real_size() {
         }
         let (guess, real) = (&plan["estimated_size_mb"], &done["size_mb"]);
         let (guess, real) = (guess.as_f64().unwrap(), real.as_f64().unwrap());
-        // These files are tiny and sizes come in steps of 0.01.
-        let near = (0.4..2.5).contains(&(guess / real)) || (guess - real).abs() < 0.025;
+        // The input is 15 KB, less than what encoders differ by, and sizes come in steps of 0.01.
+        let near = (0.4..2.5).contains(&(guess / real)) || (guess - real).abs() < 0.035;
         assert!(near, "{guess} against {real}");
     }
     session.cancel().await.unwrap();
