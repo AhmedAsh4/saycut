@@ -1,0 +1,93 @@
+name: Windows
+
+on:
+  push:
+    branches: [main, main-de2mcg]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "design/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FFMPEG_VERSION: n9.1
+  MODEL: saycut-270m-Q4_K_M.gguf
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+
+jobs:
+  ffmpeg:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: vendor/ffmpeg
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-${{ hashFiles('scripts/ffmpeg.sh', 'scripts/import-libs.ps1') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: make diffutils git
+          pacboy: gcc:p nasm:p pkgconf:p dav1d:p lame:p amf-headers:p ffnvcodec-headers:p libvpl:p zlib:p
+      - if: steps.cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: |
+          git clone --depth 1 -b "$FFMPEG_VERSION" https://github.com/FFmpeg/FFmpeg ../ffmpeg-source
+          scripts/ffmpeg.sh ../ffmpeg-source vendor/ffmpeg
+      - if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: scripts/import-libs.ps1
+      - shell: pwsh
+        run: Get-ChildItem vendor/ffmpeg/bin, vendor/ffmpeg/lib | Format-Table Length, Name
+
+  build:
+    needs: ffmpeg
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: vendor/ffmpeg
+          key: ffmpeg-${{ env.FFMPEG_VERSION }}-${{ hashFiles('scripts/ffmpeg.sh', 'scripts/import-libs.ps1') }}
+          fail-on-cache-miss: true
+      - id: model
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: model-${{ env.MODEL }}
+      - if: steps.model.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p models
+          curl -fL --retry 3 -o "models/$MODEL" "https://huggingface.co/ahmedashraaff/saycut-270m/resolve/main/$MODEL"
+          sha256sum "models/$MODEL"
+          curl -fsSL https://huggingface.co/api/models/ahmedashraaff/saycut-270m | head -c 4000
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      # Only the tests use this one: it makes their videos. It is GPL and never ships.
+      - shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress | Select-Object -Last 2
+          # Windows Server leaves out what every desktop Windows has: its own video encoder.
+          Install-WindowsFeature Server-Media-Foundation | Format-List Success, RestartNeeded
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace --no-fail-fast
+      - run: cargo build --locked --release
+      - name: Measure
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          ffmpeg -v error -f lavfi -i testsrc2=s=1920x1080:r=60:d=20 -f lavfi -i sine=d=20 -vf noise=alls=12:allf=t -c:v libx264 -preset veryfast -b:v 12M -g 120 -pix_fmt yuv420p -c:a aac bench.mp4
+          target/release/saycut.exe score crates/cli/tests/requests.jsonl | Select-Object -Last 12
+          target/release/saycut.exe bench bench.mp4
+          Get-ChildItem target/release -File | Where-Object Extension -in .exe, .dll | Sort-Object Length -Descending | Format-Table Length, Name

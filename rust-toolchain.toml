@@ -1,0 +1,4 @@
+# Cargo 1.100 moved its build folders, which breaks llama.cpp's build script. Raise this when that is fixed.
+[toolchain]
+channel = "1.99.0"
+components = ["clippy", "rustfmt"]
