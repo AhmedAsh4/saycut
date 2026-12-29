@@ -71,7 +71,8 @@ fn a_jump_lands_on_the_same_picture_as_playing_there() {
     for name in ["phone.mp4", "open.mp4", "odd.webm", "hdr.mp4", "uneven.mp4"] {
         let info = probe(&video(name)).unwrap();
         let mut slow = VideoReader::open(&info, Decode::Software).unwrap();
-        let mut quick = VideoReader::open(&info, Decode::Software).unwrap();
+        let mut jump = VideoReader::open(&info, Decode::Software).unwrap();
+        let mut step = VideoReader::open(&info, Decode::Software).unwrap();
         let mut count = 0;
         let mut next = slow.next().unwrap();
         while let Some(want) = next {
@@ -79,9 +80,13 @@ fn a_jump_lands_on_the_same_picture_as_playing_there() {
             next = slow.next().unwrap();
             let last = next.as_ref().map_or(want.time, |n| n.time - 5_000);
             for time in [want.time + 5_000, last] {
-                let got = quick.at(time).unwrap().unwrap();
-                assert_eq!(got.time, want.time, "{name} at {time}");
-                assert!(same(&info, &got, &want), "{name} at {time}");
+                // Forgets the frame it had ready, so this one starts at a keyframe. The other only moves on a little.
+                jump.seek(0).unwrap();
+                for reader in [&mut jump, &mut step] {
+                    let got = reader.at(time).unwrap().unwrap();
+                    assert_eq!(got.time, want.time, "{name} at {time}");
+                    assert!(same(&info, &got, &want), "{name} at {time}");
+                }
             }
             count += 1;
         }

@@ -19,6 +19,8 @@ pub(crate) const AGAIN: ffmpeg::Error = ffmpeg::Error::Other {
 const HELD_ON_CARD: i32 = 4;
 /// Frames kept to be filled again. Playing needs a few at a time.
 const SPARES: usize = 6;
+/// Up to this far ahead, decoding on is quicker than starting again at a keyframe.
+const NEAR: Micros = 250_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decode {
@@ -113,6 +115,11 @@ impl VideoReader {
 
     /// The same, but it may still be on the graphics card. `next` gives the ones after it.
     pub(crate) fn jump(&mut self, time: Micros) -> Result<Option<VideoFrame>, MediaError> {
+        let near = |next: &VideoFrame| (next.time - BLINK..next.time + NEAR).contains(&time);
+        if self.ahead.as_ref().is_some_and(near) {
+            (self.wanted, self.left_out) = (Micros::MIN, Micros::MIN);
+            return self.last_by(time);
+        }
         self.seek(time)?;
         self.wanted = time - (1_500_000.0 / self.info.fps) as Micros;
         let shown = self.last_by(time)?;
