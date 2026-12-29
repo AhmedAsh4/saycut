@@ -17,7 +17,7 @@ use std::time::Duration;
 /// Frames drawn ahead of time, plus the one on screen and the one it replaced.
 const CANVASES: usize = 8;
 /// After this long with nothing asked, the decoder and its frames are given back. Opening it again is quick.
-const RESTED: Duration = Duration::from_secs(10);
+pub const RESTED: Duration = Duration::from_secs(10);
 /// How long to wait for the window to finish with a canvas.
 const BREATH: Duration = Duration::from_millis(2);
 

@@ -229,6 +229,7 @@ fn app(video: &Path) -> Result<(), Box<dyn Error>> {
                 format!("{middle} ms, worst {worst} ms"),
                 "under 50 ms",
             ),
+            ["reopen", ms] => row("seek after a rest", format!("{ms} ms"), "under 50 ms"),
             ["trouble", why] => println!("Went wrong: {why}"),
             ["play", dropped, there, seconds] => row(
                 "dropped frames",

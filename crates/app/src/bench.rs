@@ -2,6 +2,7 @@
 
 use crate::app::Saycut;
 use crate::film::Play;
+use crate::preview::RESTED;
 use eframe::egui::{Context, Event, Key, RawInput, ViewportCommand};
 use saycut_core::Micros;
 use std::path::PathBuf;
@@ -18,6 +19,8 @@ const REQUESTS: [&str; 4] = [
 ];
 const LONGEST_PLAY: Duration = Duration::from_secs(60);
 const REST: Duration = Duration::from_secs(12);
+// Otherwise the seek after a rest would find the decoder still open.
+const _: () = assert!(REST.as_secs() > RESTED.as_secs());
 
 enum Stage {
     Launch,
@@ -28,8 +31,14 @@ enum Stage {
     Seek(usize),
     Play,
     Settle,
-    /// Nothing to do, first with the window in view and then minimised.
+    /// Nothing to do, with the window in view.
     Rest,
+    /// One seek after that, which has to open the decoder again.
+    Wake,
+    Reopen,
+    /// Long enough for the decoder to close, so that isn't counted while minimised.
+    Calm,
+    /// Nothing to do again, now minimised.
     Minimised,
     Done,
 }
@@ -90,24 +99,30 @@ impl Bench {
 
     /// Called whenever the window wakes up, even when it is minimised and paints nothing.
     pub fn rest(&mut self, context: &Context) {
-        let name = match self.stage {
-            Stage::Rest => "in view",
-            Stage::Minimised => "minimised",
-            _ => return,
-        };
+        if !matches!(self.stage, Stage::Rest | Stage::Calm | Stage::Minimised) {
+            return;
+        }
         if let Some(left) = REST.checked_sub(self.since.elapsed()) {
             self.frames += 1;
             return context.request_repaint_after(left);
         }
-        ask_starter(&format!("rested\t{name}\t{}", self.frames));
-        if let Stage::Rest = self.stage {
-            ask_starter("memory\tleft alone");
-            context.send_viewport_cmd(ViewportCommand::Minimized(true));
-            self.start_rest(Stage::Minimised);
-            context.request_repaint_after(REST);
-        } else {
-            self.stage = Stage::Done;
-            context.send_viewport_cmd(ViewportCommand::Close);
+        match self.stage {
+            Stage::Rest => {
+                ask_starter(&format!("rested\tin view\t{}", self.frames));
+                ask_starter("memory\tleft alone");
+                self.stage = Stage::Wake;
+                context.request_repaint();
+            }
+            Stage::Calm => {
+                context.send_viewport_cmd(ViewportCommand::Minimized(true));
+                self.start_rest(Stage::Minimised);
+                context.request_repaint_after(REST);
+            }
+            _ => {
+                ask_starter(&format!("rested\tminimised\t{}", self.frames));
+                self.stage = Stage::Done;
+                context.send_viewport_cmd(ViewportCommand::Close);
+            }
         }
     }
 
@@ -120,7 +135,10 @@ impl Bench {
 
     /// Called at the start of every frame.
     pub fn step(&mut self, app: &mut Saycut, context: &Context) {
-        if matches!(self.stage, Stage::Rest | Stage::Minimised | Stage::Done) {
+        if matches!(
+            self.stage,
+            Stage::Rest | Stage::Calm | Stage::Minimised | Stage::Done
+        ) {
             return;
         }
         context.request_repaint_after(Duration::from_millis(200));
@@ -128,7 +146,7 @@ impl Bench {
             return context.send_viewport_cmd(ViewportCommand::Close);
         }
         let done = match self.stage {
-            Stage::Launch => true,
+            Stage::Launch | Stage::Wake => true,
             Stage::Play => {
                 app.film
                     .as_ref()
@@ -231,8 +249,17 @@ impl Bench {
                 ask_starter("memory\tand played");
                 return self.start_rest(Stage::Rest);
             }
+            Stage::Wake => {
+                // Playing left it at the end or a minute in, so the middle is somewhere else.
+                seek(app, SEEKS / 2);
+                Stage::Reopen
+            }
+            Stage::Reopen => {
+                println!("reopen\t{took:.0}");
+                Stage::Calm
+            }
             // `rest` looks after these.
-            Stage::Rest | Stage::Minimised | Stage::Done => return,
+            Stage::Rest | Stage::Calm | Stage::Minimised | Stage::Done => return,
         };
         self.since = Instant::now();
     }
