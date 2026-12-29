@@ -33,14 +33,42 @@ jobs:
         run: |
           choco install ffmpeg -y --no-progress | Select-Object -Last 1
           ffmpeg -v error -f lavfi -i testsrc2=s=1920x1080:r=30:d=8 -f lavfi -i sine=d=8 -vf noise=alls=12:allf=t -c:v libx264 -preset veryfast -b:v 12M -g 60 -pix_fmt yuv420p -c:a aac bench.mp4
-          foreach ($old in "none", "model limits hints thumbs rest", "model", "limits", "hints", "thumbs", "rest", "none") {
+          Add-Type -TypeDefinition @"
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+          public static class Map {
+            [StructLayout(LayoutKind.Sequential)] struct M { public IntPtr Base, Alloc; public uint AP; public uint P; public IntPtr Size; public uint State, Protect, Type; }
+            [DllImport("kernel32")] static extern IntPtr OpenProcess(uint a, bool b, int c);
+            [DllImport("kernel32")] static extern IntPtr VirtualQueryEx(IntPtr h, IntPtr a, out M m, IntPtr n);
+            public static string Of(int pid) {
+              var h = OpenProcess(0x400, false, pid); long at = 0; M m; var by = new SortedDictionary<long,long>(); long all = 0;
+              var whole = new Dictionary<long,long>();
+              while (VirtualQueryEx(h, new IntPtr(at), out m, new IntPtr(Marshal.SizeOf(typeof(M)))) != IntPtr.Zero) {
+                if (m.State == 0x1000 && m.Type == 0x20000) { long a = m.Alloc.ToInt64(); long v; whole.TryGetValue(a, out v); whole[a] = v + m.Size.ToInt64(); all += m.Size.ToInt64(); }
+                at = m.Base.ToInt64() + m.Size.ToInt64();
+              }
+              foreach (var v in whole.Values) { long k = v / 65536; long n; by.TryGetValue(k, out n); by[k] = n + 1; }
+              var o = "private " + all / 1048576 + " MB:"; var list = new List<KeyValuePair<long,long>>(by); list.Sort((x, y) => (y.Key * y.Value).CompareTo(x.Key * x.Value));
+              for (int i = 0; i < 16 && i < list.Count; i++) o += " " + list[i].Value + "x" + (list[i].Key / 16.0).ToString("0.0");
+              return o;
+            }
+          }
+          "@
+          foreach ($old in "none", "nohw", "slim", "few") {
             $env:SAYCUT_OLD = $old
             "=== old: $old"
             $job = Start-Process target/release/saycut.exe "bench bench.mp4" -PassThru -NoNewWindow -RedirectStandardOutput out.txt
-            for ($i = 0; $i -lt 170 -and -not $job.HasExited; $i++) {
-              Start-Sleep 1
-              if (Select-String -Quiet "^inspect" out.txt) { break }
+            $seen = 0
+            for ($i = 0; $i -lt 900 -and -not $job.HasExited; $i++) {
+              Start-Sleep -Milliseconds 100
+              $lines = @(Select-String "memory" out.txt)
+              if ($lines.Count -gt $seen) {
+                $seen = $lines.Count; $lines[-1].Line
+                $app = Get-Process saycut-app -ErrorAction SilentlyContinue
+                if ($app) { [Map]::Of($app.Id) }
+                if ($lines[-1].Line -match "left alone") { break }
+              }
             }
             taskkill /F /T /PID $job.Id 2>$null | Out-Null
-            Get-Content out.txt | Select-String "memory|launch|open to|Enter|seek to|Went"
+            Get-Content out.txt | Select-String "open to|seek to|frame"
           }
+          exit 0

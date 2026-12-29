@@ -188,6 +188,7 @@ impl Bench {
                     }
                     None => {
                         self.report("edit");
+                        ask_starter("memory\tedited");
                         seek(app, 0);
                         Stage::Seek(0)
                     }
@@ -200,6 +201,7 @@ impl Bench {
                     Stage::Seek(n + 1)
                 } else {
                     self.report("seek");
+                    ask_starter("memory\tseeked");
                     app.seek(0);
                     app.play(false);
                     Stage::Play
