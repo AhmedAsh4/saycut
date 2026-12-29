@@ -21,7 +21,7 @@ FFmpeg (avcodec, avfilter, avformat, avutil, swresample and swscale .dll)
     NVENC headers MIT               https://github.com/FFmpeg/nv-codec-headers
     zlib          zlib              https://zlib.net
     GCC runtime   GPLv3 with the GCC Runtime Library Exception, and winpthreads, MIT
-  Their full texts are in the FFmpeg-parts folder.
+  Their full texts are in the FFmpeg-parts folder. LAME's is LAME-LGPLv2.txt, and mpg123 has the same one as FFmpeg.
 
 llama.cpp (llama and ggml .dll)
   MIT. See Rust-and-llama.cpp-notices.txt.
@@ -29,7 +29,7 @@ llama.cpp (llama and ggml .dll)
 The language model (saycut-270m-Q4_K_M.gguf)
   Gemma is provided under and subject to the Gemma Terms of Use found at
   ai.google.dev/gemma/terms. See Gemma-NOTICE.txt and Gemma-Terms-of-Use.txt.
-  It is a modified version: Gemma 3 270M, trained further to turn requests
+  It is a modified version: FunctionGemma 270M, trained further to turn requests
   into video edits, then quantized.
 
 Inter, the typeface

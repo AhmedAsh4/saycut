@@ -56,7 +56,7 @@ cp "$source/COPYING.LGPLv2.1" "$to/"
 cp "$source/RELEASE" "$to/version.txt"
 mkdir -p "$to/parts"
 if [ -n "${MINGW_PREFIX:-}" ]; then
-  for part in dav1d lame mpg123 libvpl amf-headers ffnvcodec-headers zlib gcc-libs winpthreads winpthreads-git; do
+  for part in dav1d mpg123 libvpl amf-headers ffnvcodec-headers zlib libgcc libstdc++ winpthreads; do
     if [ -d "$MINGW_PREFIX/share/licenses/$part" ]; then cp -r "$MINGW_PREFIX/share/licenses/$part" "$to/parts/"; fi
   done
   ls "$MINGW_PREFIX/share/licenses" "$to/parts"

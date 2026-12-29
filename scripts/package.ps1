@@ -39,7 +39,7 @@ if ($missing) { throw ($missing -join "`n") }
 
 Copy-Item LICENSE "$notices/Saycut-LICENSE.txt"
 (Get-Content licenses/README.txt -Raw).Replace("@FFMPEG@", (Get-Content vendor/ffmpeg/version.txt)) | Set-Content "$notices/README.txt"
-Copy-Item licenses/Gemma-*.txt $notices
+Copy-Item licenses/Gemma-*.txt, licenses/LAME-LGPLv2.txt $notices
 Copy-Item crates/app/fonts/Inter-LICENSE.txt $notices
 Copy-Item vendor/ffmpeg/COPYING.LGPLv2.1 "$notices/FFmpeg-LGPLv2.1.txt"
 Copy-Item vendor/ffmpeg/configuration.txt "$notices/FFmpeg-configuration.txt"
