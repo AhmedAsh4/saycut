@@ -144,6 +144,19 @@ fn size_limit(edits: &Edits) -> Option<u64> {
     })
 }
 
+/// The quicker way to decode for an export. Pictures from the graphics card have to be copied back one at a time, so
+/// a processor with threads to spare beats it: 18.6 times real time instead of 10.6 with 12 threads and an RX 9070.
+/// Only measured for H.264, and smaller processors need all they have.
+pub fn best_decode(info: &Info) -> Decode {
+    const PLENTY: usize = 12;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    if info.codec == codec::Id::H264 && threads >= PLENTY {
+        Decode::Software
+    } else {
+        Decode::Hardware
+    }
+}
+
 /// Saves the edited video at `to`, or at a numbered name beside it when that is taken.
 /// `progress` goes from 0 to 1. Setting `cancel` stops it and removes the unfinished file.
 pub fn export(

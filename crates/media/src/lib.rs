@@ -17,7 +17,7 @@ mod video;
 
 pub use audio::EditedAudio;
 pub use error::MediaError;
-pub use export::{Done, Plan, Route, export, look, plan};
+pub use export::{Done, Plan, Route, best_decode, export, look, plan};
 pub use file::beside;
 pub use frames::{EditedFrames, Shot};
 pub use probe::{Info, probe};

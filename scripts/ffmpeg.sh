@@ -27,7 +27,7 @@ case "$(uname -s)" in
     done
     card+=" --enable-d3d11va --enable-mediafoundation --enable-amf --enable-ffnvcodec --enable-nvenc --enable-libvpl"
     # Our own copy of everything, the compiler's helpers included.
-    card+=" --extra-ldflags=-static --extra-libs=-lmpg123 --extra-libs=-lshlwapi --extra-libs=-lstdc++"
+    card+=" --extra-ldflags=-static --extra-libs=-Wl,--start-group,-lmpg123,-lshlwapi,-lstdc++,--end-group"
     ;;
 esac
 
@@ -53,4 +53,12 @@ make -j"$(getconf _NPROCESSORS_ONLN)"
 make install
 # What it was made of, for the notices that ship with it.
 cp "$source/COPYING.LGPLv2.1" "$to/"
+cp "$source/RELEASE" "$to/version.txt"
+mkdir -p "$to/parts"
+if [ -n "${MINGW_PREFIX:-}" ]; then
+  for part in dav1d lame mpg123 libvpl amf-headers ffnvcodec-headers zlib gcc-libs winpthreads winpthreads-git; do
+    if [ -d "$MINGW_PREFIX/share/licenses/$part" ]; then cp -r "$MINGW_PREFIX/share/licenses/$part" "$to/parts/"; fi
+  done
+  ls "$MINGW_PREFIX/share/licenses" "$to/parts"
+fi
 grep '^#define FFMPEG_CONFIGURATION' config.h > "$to/configuration.txt"

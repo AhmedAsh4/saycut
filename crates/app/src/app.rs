@@ -14,7 +14,7 @@ use crate::thumbnails::{self, Wanted};
 use crate::{platform, window};
 use eframe::egui::{Context, FontData, RawInput, ViewportCommand};
 use saycut_core::{Action, EditError, Edits, Micros, PastEnd, Understood};
-use saycut_media::{Decode, Done, MediaError, beside, export};
+use saycut_media::{Done, MediaError, beside, best_decode, export};
 use saycut_render::Gpu;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -473,7 +473,7 @@ impl Saycut {
                 &edits,
                 &to,
                 Some(&gpu),
-                Decode::Hardware,
+                best_decode(&info),
                 &stop,
                 &mut progress,
             );

@@ -89,6 +89,17 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --no-fail-fast
       - run: cargo build --locked --release
+      - name: Package
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress | Select-Object -Last 2
+          scripts/package.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: saycut
+          path: dist/*.*
+          compression-level: 0
+          retention-days: 14
       - name: Measure
         continue-on-error: true
         shell: pwsh

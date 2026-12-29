@@ -3,7 +3,7 @@
 use crate::folders::shown;
 use saycut_brain::{Brain, BrainError, default_threads, find_model};
 use saycut_core::{Action, EditError, EditSpec, Edits, Micros, PastEnd};
-use saycut_media::{Decode, Info, MediaError, Route, beside, export, plan, probe};
+use saycut_media::{Info, MediaError, Route, beside, best_decode, export, plan, probe};
 use serde::Serialize;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -156,7 +156,15 @@ pub fn run(
         Some(to) => to.clone(),
         None => beside(&job.input, "mp4"),
     };
-    let done = export(&info, &edits, &to, None, Decode::Hardware, cancel, progress)?;
+    let done = export(
+        &info,
+        &edits,
+        &to,
+        None,
+        best_decode(&info),
+        cancel,
+        progress,
+    )?;
     if let Some(limit) = done.missed_limit {
         not_done.push(format!(
             "Couldn't get under {} MB without cutting something.",
