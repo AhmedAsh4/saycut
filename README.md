@@ -66,7 +66,8 @@ claude mcp add saycut -- saycut mcp --allow C:\Videos
 Ryzen 5 7600, RX 9070, Windows 11, 1080p at 30 fps unless it says otherwise. Each is the middle of three runs on
 29 December 2026, or of two for 4K60. The first run, right after building, was slower to start: 2.9 s to the window and
 227 ms to the first frame. Memory was cut just before, from 601 to 363 MB with a video and the model open, and from 632
-to 423 MB after playing. With 4K60 the same two are now 577 and 665 MB.
+to 423 MB after playing. With 4K60 the same two are now 577 and 665 MB. Exports read a shorter video than in
+earlier tables, so compare those with care: the version before the memory work was no faster on it.
 
 | | Measured | Goal |
 |---|---|---|
