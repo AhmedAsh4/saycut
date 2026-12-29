@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use saycut_core::{Action, Effect, Micros};
-use saycut_media::{Decode, EditedAudio, EditedFrames, VideoFrame, VideoReader, probe};
+use saycut_media::{Decode, EditedAudio, EditedFrames, Info, VideoFrame, VideoReader, probe};
 
 const RATE: u32 = 48_000;
 
@@ -57,6 +57,38 @@ fn frames_from_the_middle_are_the_same_frames() {
     }
 }
 
+fn same(info: &Info, a: &VideoFrame, b: &VideoFrame) -> bool {
+    let (a, b) = (a.planes(info.stored), b.planes(info.stored));
+    let pairs = a.unwrap().planes.into_iter().zip(b.unwrap().planes);
+    pairs
+        .flat_map(|(a, b)| a.zip(b))
+        .all(|(a, b)| a.data == b.data)
+}
+
+/// Jumping leaves out frames it doesn't need. In `uneven.mp4` some of those stay up long enough to be needed.
+#[test]
+fn a_jump_lands_on_the_same_picture_as_playing_there() {
+    for name in ["phone.mp4", "open.mp4", "odd.webm", "hdr.mp4", "uneven.mp4"] {
+        let info = probe(&video(name)).unwrap();
+        let mut slow = VideoReader::open(&info, Decode::Software).unwrap();
+        let mut quick = VideoReader::open(&info, Decode::Software).unwrap();
+        let mut count = 0;
+        let mut next = slow.next().unwrap();
+        while let Some(want) = next {
+            let want = slow.download(want).unwrap();
+            next = slow.next().unwrap();
+            let last = next.as_ref().map_or(want.time, |n| n.time - 5_000);
+            for time in [want.time + 5_000, last] {
+                let got = quick.at(time).unwrap().unwrap();
+                assert_eq!(got.time, want.time, "{name} at {time}");
+                assert!(same(&info, &got, &want), "{name} at {time}");
+            }
+            count += 1;
+        }
+        assert!(count > 20, "{name} has {count} frames");
+    }
+}
+
 #[test]
 fn small_pictures_show_the_keyframe_itself() {
     for name in ["phone.mp4", "open.mp4", "odd.webm", "hdr.mp4"] {
@@ -70,14 +102,7 @@ fn small_pictures_show_the_keyframe_itself() {
             assert!(got.time == time || name == "open.mp4" && got.time < time);
             let want = exact.at(got.time).unwrap().unwrap();
             assert_eq!(got.time, want.time, "{name} at {time}");
-            let same = |a: &VideoFrame, b: &VideoFrame| {
-                let (a, b) = (a.planes(info.stored), b.planes(info.stored));
-                let pairs = a.unwrap().planes.into_iter().zip(b.unwrap().planes);
-                pairs
-                    .flat_map(|(a, b)| a.zip(b))
-                    .all(|(a, b)| a.data == b.data)
-            };
-            assert!(same(&got, &want), "{name} at {time}");
+            assert!(same(&info, &got, &want), "{name} at {time}");
         }
     }
 }

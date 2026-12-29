@@ -119,8 +119,7 @@ impl EditedFrames {
     fn forwards(&mut self, span: Span) -> Result<Option<(Span, VideoFrame)>, MediaError> {
         let first = !self.started;
         if first {
-            self.reader.seek(span.from)?;
-            self.shown = self.reader.next()?;
+            self.shown = self.reader.jump(span.from)?;
             self.started = true;
             if self.shown.is_none() {
                 return Err(MediaError::Damaged(span.from));

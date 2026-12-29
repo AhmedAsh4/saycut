@@ -27,7 +27,7 @@ case "$(uname -s)" in
     done
     card+=" --enable-d3d11va --enable-mediafoundation --enable-amf --enable-ffnvcodec --enable-nvenc --enable-libvpl"
     # Our own copy of everything, the compiler's helpers included.
-    card+=" --extra-ldflags=-static --extra-ldexeflags=-static"
+    card+=" --extra-ldflags=-static --extra-libs=-lstdc++"
     ;;
 esac
 
@@ -48,7 +48,7 @@ cd "$build"
   --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,vvc_mp4toannexb,extract_extradata,aac_adtstoasc,av1_frame_merge,vp9_superframe,vp9_superframe_split,mpeg4_unpack_bframes \
   --enable-filter=buffer,buffersink,scale,format,palettegen,paletteuse \
   --enable-protocol=file \
-  $card ${FFMPEG_EXTRA:-}
+  $card ${FFMPEG_EXTRA:-} || { tail -40 ffbuild/config.log; exit 1; }
 make -j"$(getconf _NPROCESSORS_ONLN)"
 make install
 # What it was made of, for the notices that ship with it.

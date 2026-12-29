@@ -45,6 +45,10 @@ pub struct VideoReader {
     /// The next frame, already decoded while finding out how long the one before it shows.
     ahead: Option<VideoFrame>,
     scaler: Option<scaling::Context>,
+    /// Frames before this that no other frame is built from don't need decoding.
+    wanted: Micros,
+    /// The latest frame left out that way.
+    left_out: Micros,
 }
 
 impl VideoReader {
@@ -76,6 +80,8 @@ impl VideoReader {
             last: None,
             ahead: None,
             scaler: None,
+            wanted: Micros::MIN,
+            left_out: Micros::MIN,
         })
     }
 
@@ -89,6 +95,7 @@ impl VideoReader {
         self.ahead = None;
         self.last = None;
         self.sought = time;
+        (self.wanted, self.left_out) = (Micros::MIN, Micros::MIN);
         self.queued = seek_picture(&mut self.input, self.info.video, self.info.start, time)?;
         self.decoder.flush();
         Ok(())
@@ -96,7 +103,24 @@ impl VideoReader {
 
     /// The frame on screen at `time`.
     pub fn at(&mut self, time: Micros) -> Result<Option<VideoFrame>, MediaError> {
+        let shown = self.jump(time)?;
+        shown.map(|f| self.download(f)).transpose()
+    }
+
+    /// The same, but it may still be on the graphics card. `next` gives the ones after it.
+    pub(crate) fn jump(&mut self, time: Micros) -> Result<Option<VideoFrame>, MediaError> {
         self.seek(time)?;
+        self.wanted = time - (1_500_000.0 / self.info.fps) as Micros;
+        let shown = self.last_by(time)?;
+        // A long frame can be the one on screen even though it starts well before.
+        if self.left_out > shown.as_ref().map_or(Micros::MIN, |frame| frame.time) {
+            self.seek(time)?;
+            return self.last_by(time);
+        }
+        Ok(shown)
+    }
+
+    fn last_by(&mut self, time: Micros) -> Result<Option<VideoFrame>, MediaError> {
         let mut shown = self.next()?;
         while let Some(next) = self.next()? {
             if next.time > time + BLINK {
@@ -105,7 +129,7 @@ impl VideoReader {
             }
             shown = Some(next);
         }
-        shown.map(|f| self.download(f)).transpose()
+        Ok(shown)
     }
 
     /// The keyframe at or before `time`, from as little of the file as possible. For small pictures: `at` finds the
@@ -168,7 +192,7 @@ impl VideoReader {
                 }
                 Err(ffmpeg::Error::Eof) => return Ok(None),
                 Err(AGAIN) => match self.packet()? {
-                    Some(packet) => match self.decoder.send_packet(&packet) {
+                    Some(packet) => match self.send(&packet) {
                         // One bad packet costs a frame or two, not the video.
                         Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
                         Err(_) if self.decode == Decode::Hardware => self.fall_back()?,
@@ -268,6 +292,19 @@ impl VideoReader {
             out.set_color_range(color::Range::MPEG);
         }
         Ok(out)
+    }
+
+    fn send(&mut self, packet: &Packet) -> Result<(), ffmpeg::Error> {
+        let time = packet.pts().map(|t| self.micros(t));
+        let early = time.filter(|time| *time < self.wanted);
+        self.decoder.skip_frame(match early {
+            Some(_) => ffmpeg::Discard::NonReference,
+            None => ffmpeg::Discard::Default,
+        });
+        if let Some(time) = early {
+            self.left_out = self.left_out.max(time);
+        }
+        self.decoder.send_packet(packet)
     }
 
     fn packet(&mut self) -> Result<Option<Packet>, MediaError> {

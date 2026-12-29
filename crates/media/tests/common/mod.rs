@@ -150,6 +150,12 @@ pub fn video(name: &str) -> PathBuf {
                 ),
             );
         }
+        // Every other frame is up five times as long.
+        "uneven.mp4" => make(
+            &(picture("640x360", 30, 3) + ",setpts='(floor(N/2)*6+mod(N,2))/30/TB'"),
+            None,
+            &format!("{X264} {TAGS} -g 60 -bf 3 -b_strategy 0 -fps_mode passthrough"),
+        ),
         "turned.mp4" => {
             drop(_one_at_a_time);
             video("phone.mp4");

@@ -39,7 +39,7 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: |
-          git clone --depth 1 -b "$FFMPEG_VERSION" https://github.com/FFmpeg/FFmpeg ../ffmpeg-source
+          git -c advice.detachedHead=false clone -q --depth 1 -b "$FFMPEG_VERSION" https://github.com/FFmpeg/FFmpeg ../ffmpeg-source
           scripts/ffmpeg.sh ../ffmpeg-source vendor/ffmpeg
       - if: steps.cache.outputs.cache-hit != 'true'
         shell: pwsh
