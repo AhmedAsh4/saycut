@@ -2,7 +2,8 @@ name: Windows
 
 on:
   push:
-    branches: [main, main-de2mcg]
+    # Windows minutes count double on private repositories, so other branches are run by hand.
+    branches: [main]
     tags: ["v*"]
     paths-ignore: ["**.md", "design/**"]
   workflow_dispatch:
@@ -73,7 +74,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          shared-key: build
+          shared-key: test
       # Only the tests use this one: it makes their videos. It is GPL and never ships.
       - shell: pwsh
         run: |
@@ -109,7 +110,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-          shared-key: build
+          shared-key: package
       # Only makes the video that is measured. It is GPL and never ships.
       - shell: pwsh
         run: |
