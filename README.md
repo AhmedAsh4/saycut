@@ -64,7 +64,9 @@ claude mcp add saycut -- saycut mcp --allow C:\Videos
 ## Speed
 
 Ryzen 5 7600, RX 9070, Windows 11, 1080p unless it says otherwise. These were taken before the last round of
-optimisation, which made seeking about 15% quicker in the window and planning a cut much lighter.
+optimisation, which made seeking about 15% quicker in the window and planning a cut much lighter. Memory has been cut
+since too: on a Windows machine without a graphics card, from 439 to 192 MB with a video and the model open, and from
+723 to 199 MB after playing.
 
 | | Measured | Goal |
 |---|---|---|

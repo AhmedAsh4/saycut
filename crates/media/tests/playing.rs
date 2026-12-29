@@ -98,11 +98,17 @@ fn a_jump_lands_on_the_same_picture_as_playing_there() {
 fn small_pictures_show_the_keyframe_itself() {
     for name in ["phone.mp4", "open.mp4", "odd.webm", "hdr.mp4"] {
         let info = probe(&video(name)).unwrap();
-        let mut quick = VideoReader::open(&info, Decode::Slim).unwrap();
+        let mut quick = VideoReader::open(&info, Decode::Software).unwrap();
+        let mut slim = VideoReader::open(&info, Decode::Slim).unwrap();
         let mut exact = VideoReader::open(&info, Decode::Software).unwrap();
         // Backwards, so that every one needs a real jump after the decoder was told it had reached the end.
         for time in info.keyframes().unwrap().into_iter().rev() {
             let got = quick.keyframe(time + 10_000).unwrap().unwrap();
+            let small = slim.keyframe(time + 10_000).unwrap().unwrap();
+            assert!(
+                small.time == got.time && same(&info, &small, &got),
+                "{name} at {time}, one thread"
+            );
             // In `open.mp4` the index is a frame early for one of them, so the one before it is the right answer.
             assert!(got.time == time || name == "open.mp4" && got.time < time);
             let want = exact.at(got.time).unwrap().unwrap();

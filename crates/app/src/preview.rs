@@ -266,15 +266,7 @@ impl Worker {
         let size = small.frame.canvas;
         let (renderer, window) = (&self.renderer, &self.window);
         let make = || Canvas::new(renderer, window, size);
-        let Some(canvas) = self.pool.free(
-            if std::env::var("SAYCUT_OLD").is_ok_and(|old| old.contains("few")) {
-                3
-            } else {
-                CANVASES
-            },
-            make,
-            size,
-        ) else {
+        let Some(canvas) = self.pool.free(CANVASES, make, size) else {
             return Ok(None);
         };
         self.renderer.show(&look(&small, at), &canvas.view)?;
