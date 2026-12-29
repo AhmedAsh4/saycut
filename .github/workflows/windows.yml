@@ -76,6 +76,16 @@ jobs:
           path: models
           compression-level: 0
           retention-days: 5
+      - name: Gemma terms
+        shell: bash
+        run: |
+          curl -fsSL https://ai.google.dev/gemma/terms -o terms.html
+          curl -fsSL https://ai.google.dev/gemma/prohibited_use_policy -o policy.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terms
+          path: "*.html"
+          retention-days: 2
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
