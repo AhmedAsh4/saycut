@@ -17,6 +17,7 @@ concurrency:
 env:
   FFMPEG_VERSION: n9.1
   MODEL: saycut-270m-Q4_K_M.gguf
+  MODEL_SHA256: ac871383018e045e3fb6426f181167e03773a2ff9f34af84ae835391ef223c15
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
 
 jobs:
@@ -70,17 +71,7 @@ jobs:
         run: |
           mkdir -p models
           curl -fL --retry 3 -o "models/$MODEL" "https://huggingface.co/ahmedashraaff/saycut-270m/resolve/main/$MODEL"
-          sha256sum "models/$MODEL"
-          curl -fsSL https://huggingface.co/api/models/ahmedashraaff/saycut-270m | head -c 4000
-      - name: Gemma terms
-        continue-on-error: true
-        shell: bash
-        run: |
-          for page in terms prohibited_use_policy; do
-            echo "BEGIN $page"
-            curl -fsSL "https://ai.google.dev/gemma/$page" | tr '\n' ' ' | sed -E 's/.*<article/<article/; s/<\/article>.*//; s/<(script|style)[^>]*>[^<]*<\/[a-z]*>//g; s/<(p|li|h[1-6]|br|div)[ >]/\n&/g; s/<[^>]*>//g' | grep -v '^ *$' | sed 's/^/TEXT /'
-            echo "END $page"
-          done
+          echo "$MODEL_SHA256  models/$MODEL" | sha256sum -c
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
@@ -93,8 +84,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace --no-fail-fast
-      - run: cargo build --locked --release
+      - if: "!cancelled()"
+        run: cargo build --locked --release
       - name: Package
+        if: "!cancelled()"
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress | Select-Object -Last 2
@@ -113,6 +106,7 @@ jobs:
           compression-level: 0
           retention-days: 14
       - name: Measure
+        if: "!cancelled()"
         continue-on-error: true
         shell: pwsh
         run: |

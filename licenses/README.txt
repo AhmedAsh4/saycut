@@ -28,7 +28,8 @@ llama.cpp (llama and ggml .dll)
 
 The language model (saycut-270m-Q4_K_M.gguf)
   Gemma is provided under and subject to the Gemma Terms of Use found at
-  ai.google.dev/gemma/terms. See Gemma-NOTICE.txt and Gemma-Terms-of-Use.txt.
+  ai.google.dev/gemma/terms. See Gemma-NOTICE.txt, Gemma-Terms-of-Use.txt
+  and Gemma-Prohibited-Use-Policy.txt.
   It is a modified version: FunctionGemma 270M, trained further to turn requests
   into video edits, then quantized.
 

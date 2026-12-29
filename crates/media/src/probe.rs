@@ -43,6 +43,8 @@ pub struct AudioInfo {
     pub channels: u32,
     pub(crate) stream: usize,
     pub(crate) id: codec::Id,
+    /// Bits a second, or 0 when the file doesn't say.
+    pub(crate) bits: i64,
 }
 
 impl Info {
@@ -181,10 +183,11 @@ pub fn probe(path: &Path) -> Result<Info, MediaError> {
     let audio = input.streams().best(media::Type::Audio).and_then(|s| {
         let p = s.parameters();
         // SAFETY: the stream owns these parameters and `input` is still open. Only plain numbers are read.
-        let (rate, channels) = unsafe {
+        let (rate, channels, bits) = unsafe {
             (
                 (*p.as_ptr()).sample_rate,
                 (*p.as_ptr()).ch_layout.nb_channels,
+                (*p.as_ptr()).bit_rate,
             )
         };
         let usable =
@@ -195,6 +198,7 @@ pub fn probe(path: &Path) -> Result<Info, MediaError> {
             channels: channels as u32,
             stream: s.index(),
             id: p.id(),
+            bits,
         })
     });
     let (average, usual) = (f64::from(video.avg_frame_rate()), f64::from(video.rate()));

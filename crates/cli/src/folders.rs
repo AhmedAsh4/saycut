@@ -189,7 +189,10 @@ mod tests {
     impl Place {
         /// `videos` is shared, `private` isn't, and `videos-old` only looks like it is.
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("saycut-{name}-{}", std::process::id()));
+            // Windows may name it the old short way, and only the long one is the same everywhere.
+            let temp = canonicalize(std::env::temp_dir()).unwrap();
+            let temp = PathBuf::from(super::shown(&temp));
+            let root = temp.join(format!("saycut-{name}-{}", std::process::id()));
             for folder in ["videos/مقاطع 🎬", "private", "videos-old"] {
                 fs::create_dir_all(root.join(folder)).unwrap();
             }

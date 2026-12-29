@@ -121,7 +121,18 @@ fn guess(info: &Info, edits: &Edits, output: &Output, route: Route) -> u64 {
             let original = f64::from(info.width) * f64::from(info.height);
             // Speeding up drops frames. Slowing down shows the same ones for longer.
             let shown = kept.min(output.duration) as f64 / kept as f64;
-            let same = share * shown * (pixels / original).min(1.0);
+            // Slowed down, the sound really gets longer.
+            let longer = (output.duration - kept).max(0) as f64 / 1e6;
+            let sound = info
+                .audio
+                .as_ref()
+                .filter(|_| output.audio)
+                .map_or(0.0, |a| {
+                    let ours = f64::from(AAC_KBPS_PER_CHANNEL * a.channels.min(2)) * 125.0;
+                    let theirs = a.bits as f64 / 8.0;
+                    longer * if theirs > 0.0 { theirs.min(ours) } else { ours }
+                });
+            let same = share * shown * (pixels / original).min(1.0) + sound;
             let most = |b: Bitrate| (b.video_kbps + f64::from(b.audio_kbps)) * 125.0 * seconds;
             rate.map_or(same, |rate| same.min(most(rate)))
         }
